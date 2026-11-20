@@ -1,0 +1,46 @@
+{
+  "model": "RandomForestClassifier",
+  "parameters": {
+    "n_estimators": 200,
+    "min_samples_leaf": 2,
+    "random_state": 42
+  },
+  "training_rows": 32561,
+  "unknown_values": "Retained as a categorical level during training",
+  "full_test": {
+    "rows": 16281,
+    "accuracy": 0.8637061605552484,
+    "precision": 0.764380890477738,
+    "recall": 0.6115444617784711,
+    "f1": 0.679474216380182,
+    "roc_auc": 0.9154450359759465,
+    "confusion_matrix": [
+      [
+        11710,
+        725
+      ],
+      [
+        1494,
+        2352
+      ]
+    ]
+  },
+  "test_without_unknowns": {
+    "rows": 15060,
+    "accuracy": 0.8586985391766269,
+    "precision": 0.7621747831887925,
+    "recall": 0.6175675675675676,
+    "f1": 0.6822932218572708,
+    "roc_auc": 0.9137265654739246,
+    "confusion_matrix": [
+      [
+        10647,
+        713
+      ],
+      [
+        1415,
+        2285
+      ]
+    ]
+  }
+}
