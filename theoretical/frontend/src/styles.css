@@ -1,0 +1,291 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  color: #0f172a;
+  background: #f8fafc;
+}
+
+.app {
+  display: flex;
+  height: 100vh;
+}
+
+.canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.canvas-header {
+  position: absolute;
+  z-index: 5;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  pointer-events: none;
+}
+
+.canvas-header > * {
+  pointer-events: auto;
+}
+
+.canvas-header h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.canvas-header p {
+  margin: 4px 0 0;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.status {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.status.connected {
+  background: #bbf7d0;
+  color: #166534;
+}
+
+.status.offline,
+.status.disconnected {
+  background: #fecaca;
+  color: #991b1b;
+}
+
+button {
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 7px 10px;
+  background: white;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+button.primary {
+  width: 100%;
+  border-color: #2563eb;
+  background: #2563eb;
+  color: white;
+  font-weight: 600;
+}
+
+.flow-node {
+  display: flex;
+  width: 150px;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 10px;
+  background: white;
+  box-shadow: 0 4px 12px rgb(15 23 42 / 10%);
+  font-size: 12px;
+}
+
+.flow-node strong {
+  font-size: 14px;
+}
+
+.flow-node span {
+  color: #64748b;
+}
+
+.server-node {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.client-node.connected {
+  border-color: #16a34a;
+  background: #f0fdf4;
+}
+
+.sidebar {
+  width: 430px;
+  flex: 0 0 430px;
+  overflow-y: auto;
+  border-left: 1px solid #e2e8f0;
+  background: white;
+  padding: 16px;
+}
+
+.panel {
+  margin-bottom: 18px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 14px;
+}
+
+.panel h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+
+.panel h3 {
+  margin: 16px 0 8px;
+  font-size: 13px;
+}
+
+.panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.panel-heading span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.error {
+  border-radius: 8px;
+  padding: 8px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 12px;
+}
+
+.progress {
+  color: #475569;
+  font-size: 12px;
+}
+
+.fields {
+  display: grid;
+  gap: 10px;
+}
+
+.fields label {
+  display: grid;
+  gap: 4px;
+  color: #475569;
+  font-size: 12px;
+}
+
+.fields label.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+input,
+textarea {
+  width: 100%;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 7px 8px;
+  font: inherit;
+  font-size: 13px;
+}
+
+textarea {
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 11px;
+}
+
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.metric-card {
+  border-radius: 10px;
+  padding: 10px;
+  background: #f8fafc;
+}
+
+.metric-card h3 {
+  margin: 0 0 8px;
+}
+
+.metric-card dl {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.metric-card dl div {
+  display: flex;
+  justify-content: space-between;
+}
+
+.metric-card dt {
+  color: #64748b;
+}
+
+.metric-card dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+figure {
+  margin: 14px 0;
+}
+
+figcaption {
+  margin-bottom: 6px;
+  color: #475569;
+  font-size: 12px;
+  text-transform: capitalize;
+}
+
+figure img {
+  display: block;
+  width: 100%;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+th,
+td {
+  border-bottom: 1px solid #e2e8f0;
+  padding: 5px 6px;
+  text-align: left;
+  white-space: nowrap;
+}
