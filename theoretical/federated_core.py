@@ -42,6 +42,8 @@ DEFAULT_CONFIG = {
         "l2_regularization": [0.0, 10.0],
     },
     "GBM_THRESHOLD": 0.42,
+    "CLIENT_PARAMS": None,
+    "CLIENT_OPTIMIZED": None,
 }
 
 
@@ -303,29 +305,38 @@ def run_experiment(config=None, active_client_ids=None, progress=None):
     cfg = normalize_config(config)
     if active_client_ids is None:
         active_client_ids = list(range(cfg["NUM_CLIENTS"]))
-    active_client_ids = [int(client_id) for client_id in active_client_ids]
+    active_client_ids = sorted(int(client_id) for client_id in active_client_ids)
     if not active_client_ids:
         raise ValueError("Connect at least one client to the server")
+    if len(set(active_client_ids)) != len(active_client_ids):
+        raise ValueError("connected client IDs must be unique")
     if any(client_id < 0 or client_id >= cfg["NUM_CLIENTS"] for client_id in active_client_ids):
         raise ValueError("connected client IDs are outside the configured client range")
 
     if progress:
         progress({"stage": "preparing", "message": "Loading and preprocessing UCI Adult"})
     X, y, X_test, y_test = prepare_data(cfg)
-    partitions, sizes, used_weights = make_partitions(X, y, cfg["NUM_CLIENTS"], cfg["WEIGHTS"], cfg["SEED"])
+    weights = cfg["WEIGHTS"]
+    if isinstance(weights, dict):
+        weights = [weights.get(str(client_id), weights.get(client_id)) for client_id in active_client_ids]
+        if any(value is None for value in weights):
+            raise ValueError("WEIGHTS is missing an active client")
+    partitions, sizes, used_weights = make_partitions(X, y, len(active_client_ids), weights, cfg["SEED"])
+    client_params = {str(key): value for key, value in (cfg["CLIENT_PARAMS"] or {}).items()}
+    client_optimized = {str(key): value for key, value in (cfg["CLIENT_OPTIMIZED"] or {}).items()}
     clients = [
         GradientBoostingClient(
             client_id,
-            X_partition,
-            y_partition,
-            cfg["GBM_PARAMS"],
+            partitions[index][0],
+            partitions[index][1],
+            client_params.get(str(client_id), cfg["GBM_PARAMS"]),
             cfg["SEED"],
-            cfg["OPTIMIZED"],
+            bool(client_optimized.get(str(client_id), cfg["OPTIMIZED"])),
             cfg["GBM_PARAM_GRID"],
         )
-        for client_id, (X_partition, y_partition) in enumerate(partitions)
+        for index, client_id in enumerate(active_client_ids)
     ]
-    active_clients = [clients[client_id] for client_id in active_client_ids]
+    active_clients = clients
 
     if progress:
         progress({"stage": "training", "message": f"Federating {len(active_clients)} client(s)"})
