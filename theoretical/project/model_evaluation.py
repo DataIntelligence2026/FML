@@ -39,7 +39,7 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-DATA = Path("project/dataset")
+DATA = Path(__file__).resolve().parent / "dataset"
 
 
 # %%
