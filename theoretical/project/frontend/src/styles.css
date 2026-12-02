@@ -104,9 +104,9 @@ button.primary {
 
 .flow-node {
   display: flex;
-  width: 150px;
+  width: 260px;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   border: 1px solid #cbd5e1;
   border-radius: 10px;
   padding: 10px;
@@ -288,4 +288,123 @@ td {
   padding: 5px 6px;
   text-align: left;
   white-space: nowrap;
+}
+
+.tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.tab {
+  flex: 1;
+}
+
+.tab.active {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: white;
+  font-weight: 600;
+}
+
+.tab:hover:not(:disabled) {
+  background: #eff6ff;
+}
+
+.tab.active:hover {
+  background: #1d4ed8;
+}
+
+.hint {
+  margin: 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.node-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.node-head strong {
+  flex: 1;
+}
+
+.badge {
+  border-radius: 999px;
+  padding: 1px 6px;
+  background: #16a34a;
+  color: white;
+  font-size: 10px;
+}
+
+.node-remove {
+  width: auto;
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 10px;
+}
+
+.flow-node .checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #475569;
+  font-size: 11px;
+}
+
+.flow-node .checkbox input {
+  width: auto;
+}
+
+.param-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+}
+
+.param-grid label {
+  display: grid;
+  gap: 2px;
+  color: #64748b;
+  font-size: 10px;
+}
+
+.param-grid input {
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
+.node-overview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 8px;
+  margin: 0;
+  font-size: 10px;
+}
+
+.node-overview div {
+  display: flex;
+  justify-content: space-between;
+}
+
+.node-overview dt {
+  color: #64748b;
+}
+
+.node-overview dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.node-meta,
+.node-hint {
+  color: #94a3b8;
+  font-size: 10px;
+}
+
+.node-best {
+  color: #166534;
+  font-size: 10px;
 }

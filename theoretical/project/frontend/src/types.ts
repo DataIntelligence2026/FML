@@ -8,6 +8,8 @@ export interface ClientConfig {
   GBM_PARAMS: Record<string, number>;
   GBM_PARAM_GRID: Record<string, number[]>;
   GBM_THRESHOLD: number;
+  CLIENT_PARAMS?: Record<string, Record<string, number>>;
+  CLIENT_OPTIMIZED?: Record<string, boolean>;
 }
 
 export interface ClientRow {
