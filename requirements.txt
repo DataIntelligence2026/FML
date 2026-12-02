@@ -4,7 +4,9 @@ torch
 torchvision
 numpy
 matplotlib
+seaborn
 pandas
 scikit-learn
 joblib
 ipykernel
+websockets
