@@ -1,6 +1,6 @@
 ---
 theme: default
-title: Federated Gradient Boosting on UCI Adult
+title: Federated Gradient Boosting — IID and Non-IID
 info: Research project presentation on federated gradient boosting
 colorSchema: light
 aspectRatio: 16/9
@@ -11,18 +11,18 @@ transition: fade
 <div class="cover">
   <div class="eyebrow">FML · Research project</div>
   <h1>Federated<br><span>gradient boosting</span></h1>
-  <p>Income prediction on the UCI Adult dataset</p>
+  <p>IID vs non-IID income prediction on UCI Adult</p>
   <div class="cover-rule"></div>
-  <div class="cover-foot">3 December 2026 · On-site</div>
+  <div class="cover-foot">Simon Koller · Florian Schmid</div>
 </div>
 
-<!-- 0:30 · Introduce the research question: how close can five local models get to one central model? -->
+<!-- 0:30 · Introduce the research question: how does label skew change the gap between local prediction averaging and a central model? -->
 
 ---
 
 # Research question and data
 
-<div class="lead">Can an average of local models approach a centrally trained gradient boosting model?</div>
+<div class="lead">How does the client data split affect a federated prediction average?</div>
 
 <div class="facts">
   <div><strong>32,561</strong><span>training rows</span></div>
@@ -30,25 +30,26 @@ transition: fade
   <div><strong>24.08%</strong><span>income &gt;50K in training</span></div>
 </div>
 
-<p class="bodyline">Binary target: annual income <strong>&gt;50K</strong>. The official test split is used for the final comparison.</p>
+<p class="bodyline">Binary target: annual income <strong>&gt;50K</strong>. We compare a central model with IID and label-skewed client splits on the same test set.</p>
 
-<!-- 0:50 · Explain the target and the class imbalance. The positive class is the minority, so accuracy alone is insufficient. -->
+<!-- 0:50 · Explain the target and class imbalance. The same official test set is used for the central, IID and non-IID comparisons. -->
 
 ---
 
 # Why gradient boosting?
 
-<p class="subhead">Five-fold stratified cross-validation on the training set</p>
+<p class="subhead">Mean F1 · five-fold stratified cross-validation on training data</p>
 
-| Candidate | Mean F1 | Mean ROC AUC |
-|:--|--:|--:|
-| Gradient boosting | **0.713** | **0.928** |
-| Logistic regression | 0.668 | 0.910 |
-| Majority-class baseline | 0.000 | 0.500 |
+<div class="bar-chart cv-chart">
+  <div class="chart-row"><span>Gradient boosting</span><div class="chart-track"><div class="chart-bar" style="--pct:71.3%"></div></div><strong>0.713</strong></div>
+  <div class="chart-row"><span>Logistic regression</span><div class="chart-track"><div class="chart-bar secondary" style="--pct:66.8%"></div></div><strong>0.668</strong></div>
+  <div class="chart-row"><span>Majority baseline</span><div class="chart-track"><div class="chart-bar secondary" style="--pct:0%"></div></div><strong>0.000</strong></div>
+  <div class="chart-axis"><span>0</span><span>0.5</span><span>1.0</span></div>
+</div>
 
-<p class="aside">Gradient boosting leads the candidate models on both measures shown here. F1 matters because the positive class is less common.</p>
+<p class="aside">Gradient boosting also had the highest mean ROC AUC in the candidate comparison: <strong>0.928</strong>.</p>
 
-<!-- 1:00 · The full screening covered seven models. Show representative alternatives and explain why F1 guided the choice. The table reports training-only CV results. -->
+<!-- 1:00 · The full screening covered seven models; this graph shows representative alternatives. F1 guided the choice because the positive class is less common. -->
 
 ---
 
@@ -61,23 +62,42 @@ transition: fade
   <div><span>Final test ROC AUC</span><strong>0.927</strong></div>
 </div>
 
-<p class="aside">Hyperparameters and threshold come from training-set validation. The same settings are used in the federated comparison.</p>
+<p class="aside">Hyperparameters and threshold come from training-set validation. All three experiments use the same settings.</p>
 
 <!-- 1:00 · Grid search selected learning rate 0.05, 400 iterations, 31 leaf nodes, minimum leaf size 40 and L2 regularization 10. Threshold 0.42 came from out-of-fold training predictions. -->
 
 ---
 
-# Federated experiment
+# Two client splits
 
 <div class="experiment">
-  <div><strong>5 clients</strong><span>Seeded random partition; 6,512 rows each, with 6,513 for the last client</span></div>
+  <div><strong>5 clients</strong><span>Nearly equal sizes in both runs: 6,512–6,513 training rows each</span></div>
   <div><strong>1 round</strong><span>Each client fits its own histogram gradient boosting model</span></div>
-  <div><strong>93 features</strong><span>Shared feature engineering and one-hot column layout</span></div>
+  <div><strong>2 splits</strong><span>IID: seeded shuffle · Non-IID: deliberately different income-label shares</span></div>
 </div>
 
-<p class="aside">Equal client weights and a seeded shuffle produce an approximately IID split.</p>
+<p class="aside">Both runs use the same 93-column feature layout, model parameters and decision threshold.</p>
 
-<!-- 1:10 · Clarify the actual run: equal client shares, one Flower simulation round, local tuning disabled. The notebook text mentions unequal shares as an option, but the executed configuration uses equal weights. -->
+<!-- 1:10 · Client sizes remain nearly equal, so the intended change is label distribution. Both runs use one Flower round and no local hyperparameter tuning. -->
+
+---
+
+# Non-IID label distribution
+
+<p class="subhead">Share of client rows with income &gt;50K · equal client sizes</p>
+
+<div class="bar-chart skew-chart">
+  <div class="chart-row"><span>Client 0</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar" style="--pct:10%"></div></div><strong>6.0%</strong></div>
+  <div class="chart-row"><span>Client 1</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar" style="--pct:20%"></div></div><strong>12.0%</strong></div>
+  <div class="chart-row"><span>Client 2</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar" style="--pct:30.1%"></div></div><strong>18.1%</strong></div>
+  <div class="chart-row"><span>Client 3</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar" style="--pct:50.2%"></div></div><strong>30.1%</strong></div>
+  <div class="chart-row"><span>Client 4</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar" style="--pct:90.3%"></div></div><strong>54.2%</strong></div>
+  <div class="chart-axis"><span>0%</span><span>30%</span><span>60%</span></div>
+</div>
+
+<p class="aside">Dashed line: overall training rate of <strong>24.1%</strong>. Client 4 holds 3,529 positive cases; client 0 holds 392.</p>
+
+<!-- 1:15 · Explain the controlled label skew. The client sizes stay almost identical while positive rates span 6.0–54.2%; the overall rate is 24.08%. -->
 
 ---
 
@@ -91,45 +111,35 @@ transition: fade
 
 <p class="aside">This averages predictions, <strong>not tree parameters</strong>. It is a federated prediction ensemble in this simulation.</p>
 
-<!-- 1:15 · Explain why conventional parameter FedAvg is unsuitable for independent tree ensembles. Here Flower aggregates arrays of predicted probabilities weighted by sample counts. -->
+<!-- 0:55 · Tree parameters are not averaged. Flower aggregates arrays of predicted probabilities weighted by client row counts. -->
 
 ---
 
-# Central versus federated
+# Label skew widened the F1 gap
 
-| Metric | Central GBM | Federated average |
-|:--|--:|--:|
-| Accuracy | 0.868 | 0.864 |
-| Precision | 0.722 | 0.711 |
-| Recall | 0.718 | 0.716 |
-| **F1** | **0.720** | **0.714** |
-| ROC AUC | 0.927 | 0.924 |
+<p class="subhead">F1 below central GBM (0.720) · smaller is better</p>
 
-<p class="aside">Same test set and decision threshold. The federated F1 is lower by about <strong>0.006</strong> in this run.</p>
-
-<!-- 1:30 · Compare F1 first, then ROC AUC. The gap is small in this single approximately IID run. Do not claim statistical equivalence or a privacy guarantee. -->
-
----
-
-# What the result supports
-
-<div class="hero-metric"><strong>0.714</strong><span>federated F1 after one round</span></div>
-
-<div class="interpretation">
-  <p>The prediction average comes close to the central model's <strong>0.720 F1</strong>.</p>
-  <p>This finding is limited to <strong>one seeded, approximately IID partition</strong> with five almost equally sized clients.</p>
+<div class="bar-chart gap-chart">
+  <div class="chart-row"><span>IID average</span><div class="chart-track"><div class="chart-bar" style="--pct:31.7%"></div></div><strong>−0.006</strong></div>
+  <div class="chart-row"><span>Non-IID average</span><div class="chart-track"><div class="chart-bar warning" style="--pct:73.1%"></div></div><strong>−0.015</strong></div>
+  <div class="chart-axis"><span>0</span><span>0.01</span><span>0.02</span></div>
 </div>
 
-<!-- 0:55 · State the result without extrapolating to non-IID clients, other client counts, or repeated runs. -->
+<div class="result-line"><span>F1</span><strong>Central 0.720</strong><strong>IID 0.714</strong><strong>Non-IID 0.705</strong></div>
+<div class="result-line"><span>ROC AUC</span><strong>Central 0.927</strong><strong>IID 0.924</strong><strong>Non-IID 0.923</strong></div>
+
+<p class="aside">Both federated results come from one seeded run each. The wider gap is an observation for this split, not a general estimate.</p>
+
+<!-- 1:30 · The non-IID F1 gap from central is about 0.015 versus 0.006 for IID. ROC AUC also decreases slightly. Avoid statistical claims from one run. -->
 
 ---
 
 # Problems and challenges
 
 <div class="challenges">
-  <div><strong>Unequal classes</strong><span>Only 24.08% of training labels are &gt;50K. We used F1 and ROC AUC alongside accuracy.</span></div>
-  <div><strong>Simulation scope</strong><span>One round and one approximately IID split cannot show robustness under non-IID data or repeated runs.</span></div>
-  <div><strong>Privacy claim</strong><span>Preprocessing is fitted before partitioning, and clients score a shared test matrix. This setup does not establish end-to-end privacy.</span></div>
+  <div><strong>Metric trade-off</strong><span>Non-IID accuracy is higher (0.867 vs 0.864), but recall is lower (0.675 vs 0.716).</span></div>
+  <div><strong>Limited runs</strong><span>One seed and one round per split provide no uncertainty estimate or evidence across other skew profiles.</span></div>
+  <div><strong>Privacy scope</strong><span>Preprocessing is fitted before partitioning; clients score a shared test matrix. This is not an end-to-end privacy test.</span></div>
 </div>
 
 <!-- 1:20 · Mention the additional evaluation caveat if time permits: model_evaluation.py also displays an initial test-set model comparison before the training-only CV choice. For a strict final estimate, keep a separate untouched holdout after model selection. -->
@@ -140,8 +150,8 @@ transition: fade
 
 <div class="takeaways">
   <p><strong>Gradient boosting was selected by training-set CV</strong> and tuned to a 0.42 decision threshold.</p>
-  <p><strong>Federated prediction averaging reached 0.714 F1</strong>, compared with 0.720 for the central model.</p>
-  <p><strong>Next test:</strong> repeat the experiment with non-IID client data and multiple seeds.</p>
+  <p><strong>F1 fell from 0.714 (IID) to 0.705 (Non-IID)</strong> in the label-skewed run; the central model scored 0.720.</p>
+  <p><strong>Next test:</strong> repeat both splits with multiple seeds and stronger variations in client data.</p>
 </div>
 
 <!-- 0:30 · Summarize the result and the most important limitation. Invite questions. Total talk time: 10:00; Q&A: 5:00. -->

@@ -5,6 +5,23 @@
 .slidev-layout code { color: inherit; background: transparent; padding: 0; font-size: .94em; }
 .lead { font-size: 31px; line-height: 1.3; margin-top: 25px; }
 .subhead { font-size: 25px; color: var(--muted); margin: 0 0 20px !important; }
+.bar-chart { margin-top: 30px; }
+.chart-row { display: grid; grid-template-columns: 280px 1fr 100px; gap: 24px; align-items: center; min-height: 74px; }
+.chart-row > span { font-size: 25px; }
+.chart-row > strong { font-size: 27px; text-align: right; }
+.chart-track { position: relative; height: 28px; background: #e2e8ef; }
+.chart-bar { height: 100%; width: var(--pct); background: var(--accent); }
+.chart-bar.secondary { background: #90a5bb; }
+.chart-bar.warning { background: #d77743; }
+.chart-axis { display: flex; justify-content: space-between; margin: 12px 124px 0 304px; color: var(--muted); font-size: 18px; }
+.skew-chart .chart-row { grid-template-columns: 150px 1fr 100px; min-height: 65px; }
+.skew-chart .chart-axis { margin-left: 174px; }
+.reference-line { position: absolute; z-index: 1; left: 40.13%; top: -7px; bottom: -7px; border-left: 3px dashed #64758e; }
+.gap-chart .chart-row { grid-template-columns: 230px 1fr 115px; min-height: 90px; }
+.gap-chart .chart-axis { margin-left: 254px; margin-right: 139px; }
+.result-line { display: grid; grid-template-columns: 150px repeat(3, 1fr); gap: 30px; padding: 14px 0; border-top: 1px solid var(--line); font-size: 22px; }
+.result-line span { color: var(--muted); }
+.result-line strong { font-weight: 650; }
 .facts { display: flex; gap: 65px; margin: 82px 0 65px; }
 .facts div, .metric-row div { display: flex; flex-direction: column; }
 .facts strong { font-size: 60px; line-height: 1; letter-spacing: -.04em; color: var(--accent); }
