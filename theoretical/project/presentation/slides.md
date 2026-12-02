@@ -82,22 +82,34 @@ transition: fade
 
 ---
 
-# Non-IID label distribution
+# IID vs non-IID label distribution
 
 <p class="subhead">Share of client rows with income &gt;50K · equal client sizes</p>
 
-<div class="bar-chart skew-chart">
-  <div class="chart-row"><span>Client 0</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar" style="--pct:10%"></div></div><strong>6.0%</strong></div>
-  <div class="chart-row"><span>Client 1</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar" style="--pct:20%"></div></div><strong>12.0%</strong></div>
-  <div class="chart-row"><span>Client 2</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar" style="--pct:30.1%"></div></div><strong>18.1%</strong></div>
-  <div class="chart-row"><span>Client 3</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar" style="--pct:50.2%"></div></div><strong>30.1%</strong></div>
-  <div class="chart-row"><span>Client 4</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar" style="--pct:90.3%"></div></div><strong>54.2%</strong></div>
-  <div class="chart-axis"><span>0%</span><span>30%</span><span>60%</span></div>
+<div class="distribution-pair">
+  <div class="distribution-panel">
+    <h2>IID · seeded shuffle</h2>
+    <div class="chart-row"><span>Client 0</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar secondary" style="--pct:40.6%"></div></div><strong>24.4%</strong></div>
+    <div class="chart-row"><span>Client 1</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar secondary" style="--pct:40.8%"></div></div><strong>24.5%</strong></div>
+    <div class="chart-row"><span>Client 2</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar secondary" style="--pct:38.3%"></div></div><strong>23.0%</strong></div>
+    <div class="chart-row"><span>Client 3</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar secondary" style="--pct:40.6%"></div></div><strong>24.4%</strong></div>
+    <div class="chart-row"><span>Client 4</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar secondary" style="--pct:40.3%"></div></div><strong>24.2%</strong></div>
+    <div class="chart-axis"><span>0%</span><span>30%</span><span>60%</span></div>
+  </div>
+  <div class="distribution-panel">
+    <h2>Non-IID · label skew</h2>
+    <div class="chart-row"><span>Client 0</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar warning" style="--pct:10%"></div></div><strong>6.0%</strong></div>
+    <div class="chart-row"><span>Client 1</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar warning" style="--pct:20%"></div></div><strong>12.0%</strong></div>
+    <div class="chart-row"><span>Client 2</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar warning" style="--pct:30.1%"></div></div><strong>18.1%</strong></div>
+    <div class="chart-row"><span>Client 3</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar warning" style="--pct:50.2%"></div></div><strong>30.1%</strong></div>
+    <div class="chart-row"><span>Client 4</span><div class="chart-track"><i class="reference-line"></i><div class="chart-bar warning" style="--pct:90.3%"></div></div><strong>54.2%</strong></div>
+    <div class="chart-axis"><span>0%</span><span>30%</span><span>60%</span></div>
+  </div>
 </div>
 
-<p class="aside">Dashed line: overall training rate of <strong>24.1%</strong>. Client 4 holds 3,529 positive cases; client 0 holds 392.</p>
+<p class="aside">Dashed line: overall training rate of <strong>24.1%</strong>. Both splits have 6,512–6,513 rows per client.</p>
 
-<!-- 1:15 · Explain the controlled label skew. The client sizes stay almost identical while positive rates span 6.0–54.2%; the overall rate is 24.08%. -->
+<!-- 1:15 · The IID clients remain close to the overall 24.1% positive rate. The non-IID clients range from 6.0% to 54.2%, with the same client sizes. Only the row allocation changes. -->
 
 ---
 

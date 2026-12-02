@@ -14,8 +14,13 @@
 .chart-bar.secondary { background: #90a5bb; }
 .chart-bar.warning { background: #d77743; }
 .chart-axis { display: flex; justify-content: space-between; margin: 12px 124px 0 304px; color: var(--muted); font-size: 18px; }
-.skew-chart .chart-row { grid-template-columns: 150px 1fr 100px; min-height: 65px; }
-.skew-chart .chart-axis { margin-left: 174px; }
+.distribution-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; margin-top: 30px; }
+.distribution-panel h2 { font-size: 25px; font-weight: 700; margin: 0 0 16px; }
+.distribution-panel .chart-row { grid-template-columns: 85px 1fr 72px; gap: 12px; min-height: 52px; }
+.distribution-panel .chart-row > span { font-size: 18px; }
+.distribution-panel .chart-row > strong { font-size: 19px; }
+.distribution-panel .chart-track { height: 23px; }
+.distribution-panel .chart-axis { margin: 10px 84px 0 97px; font-size: 16px; }
 .reference-line { position: absolute; z-index: 1; left: 40.13%; top: -7px; bottom: -7px; border-left: 3px dashed #64758e; }
 .gap-chart .chart-row { grid-template-columns: 230px 1fr 115px; min-height: 90px; }
 .gap-chart .chart-axis { margin-left: 254px; margin-right: 139px; }
