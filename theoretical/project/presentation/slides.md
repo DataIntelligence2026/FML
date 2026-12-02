@@ -113,17 +113,17 @@ transition: fade
 
 ---
 
-# What the server aggregates
+# Two aggregation methods
 
 <div class="aggregation">
   <div><span>Each client</span><strong>predicts probabilities</strong><small>on the same test feature matrix</small></div>
-  <div><span>Flower FedAvg</span><strong>takes a weighted mean</strong><small>using each client's training row count</small></div>
-  <div><span>Final decision</span><strong>uses threshold 0.42</strong><small>for the income &gt;50K class</small></div>
+  <div><span>Simple mean</span><strong>Σ p<sub>k</sub> / K</strong><small>each client contributes equally</small></div>
+  <div><span>Weighted mean</span><strong>Σ n<sub>k</sub>p<sub>k</sub> / Σ n<sub>k</sub></strong><small>n<sub>k</sub> = training rows on client k</small></div>
 </div>
 
-<p class="aside">This averages predictions, <strong>not tree parameters</strong>. It is a federated prediction ensemble in this simulation.</p>
+<p class="aside">Both methods average predictions, <strong>not tree parameters</strong>. The same threshold of 0.42 turns each mean into a class prediction.</p>
 
-<!-- 0:55 · Tree parameters are not averaged. Flower aggregates arrays of predicted probabilities weighted by client row counts. -->
+<!-- 0:55 · Tree parameters are not averaged. The simple mean assigns every client the same weight. Flower FedAvg uses each client's training row count. -->
 
 ---
 

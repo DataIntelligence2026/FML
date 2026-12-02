@@ -17,7 +17,7 @@ import "@xyflow/react/dist/style.css";
 import { RpcClient, type Progress } from "./rpc";
 import type { ClientConfig, Report } from "./types";
 
-const RPC_URL = "ws://localhost:8765";
+const RPC_URL = "ws://127.0.0.1:8765";
 
 interface FlowNodeData extends Record<string, unknown> {
   label: string;
@@ -102,14 +102,19 @@ export default function App() {
     rpcRef.current?.close();
     rpcRef.current = client;
     client.onProgress = setProgress;
-    client.onClose = () => setStatus("Disconnected");
+    client.onClose = () => {
+      if (rpcRef.current === client) setStatus("Disconnected");
+    };
     setStatus("Connecting…");
     setError("");
     try {
       await client.connect(RPC_URL);
-      setConfig(await client.getConfig());
+      const nextConfig = await client.getConfig();
+      if (rpcRef.current !== client) return;
+      setConfig(nextConfig);
       setStatus("Connected");
     } catch (caught) {
+      if (rpcRef.current !== client) return;
       setStatus("Offline");
       setError((caught as Error).message);
     }

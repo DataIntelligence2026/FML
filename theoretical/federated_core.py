@@ -188,7 +188,7 @@ def metrics_from_probs(probs, y_true, threshold):
     }
 
 
-def build_apps(clients, X_test, y_test, threshold, num_rounds, history, aggregated):
+def build_apps(clients, X_test, y_test, threshold, num_rounds, history, aggregated, unweighted):
     client_app = ClientApp()
 
     @client_app.train()
@@ -216,7 +216,16 @@ def build_apps(clients, X_test, y_test, threshold, num_rounds, history, aggregat
             aggregated.append(probs.copy())
             return MetricRecord(metrics)
 
-        strategy = FedAvg(fraction_train=1.0, fraction_evaluate=0.0)
+        class CompareFedAvg(FedAvg):
+            def aggregate_train(self, server_round, replies):
+                replies = list(replies)
+                arrays, metrics = super().aggregate_train(server_round, replies)
+                valid = [reply.content["arrays"]["0"].numpy() for reply in replies if not reply.has_error()]
+                if valid:
+                    unweighted.append(np.mean(valid, axis=0))
+                return arrays, metrics
+
+        strategy = CompareFedAvg(fraction_train=1.0, fraction_evaluate=0.0)
         strategy.start(
             grid=grid,
             initial_arrays=ArrayRecord(numpy_ndarrays=[np.zeros(len(y_test), dtype=np.float32)]),
@@ -231,14 +240,15 @@ def build_apps(clients, X_test, y_test, threshold, num_rounds, history, aggregat
 def run_federation(clients, X_test, y_test, threshold, num_rounds):
     history = []
     aggregated = []
-    client_app, server_app = build_apps(clients, X_test, y_test, threshold, num_rounds, history, aggregated)
+    unweighted = []
+    client_app, server_app = build_apps(clients, X_test, y_test, threshold, num_rounds, history, aggregated, unweighted)
     run_simulation(
         server_app=server_app,
         client_app=client_app,
         num_supernodes=len(clients),
         backend_config={"client_resources": {"num_cpus": 1, "num_gpus": 0.0}},
     )
-    return history, aggregated
+    return history, aggregated, unweighted
 
 
 def figure_to_data_uri(figure):
@@ -329,7 +339,7 @@ def run_experiment(config=None, active_client_ids=None, progress=None):
 
     if progress:
         progress({"stage": "training", "message": f"Federating {len(active_clients)} client(s)"})
-    history, aggregated = run_federation(active_clients, X_test, y_test, cfg["GBM_THRESHOLD"], cfg["NUM_ROUNDS"])
+    history, aggregated, unweighted = run_federation(active_clients, X_test, y_test, cfg["GBM_THRESHOLD"], cfg["NUM_ROUNDS"])
 
     if progress:
         progress({"stage": "evaluating", "message": "Building report"})
@@ -337,7 +347,8 @@ def run_experiment(config=None, active_client_ids=None, progress=None):
     central_probs = central_model.predict_proba(X_test)[:, 1]
     comparison = {
         "Central GBM": metrics_from_probs(central_probs, y_test, cfg["GBM_THRESHOLD"]),
-        "Federated GBM average": metrics_from_probs(aggregated[-1], y_test, cfg["GBM_THRESHOLD"]),
+        "Federated GBM simple mean": metrics_from_probs(unweighted[-1], y_test, cfg["GBM_THRESHOLD"]),
+        "Federated GBM weighted mean": metrics_from_probs(aggregated[-1], y_test, cfg["GBM_THRESHOLD"]),
     }
     client_rows = []
     for client in clients:
