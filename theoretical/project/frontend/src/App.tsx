@@ -268,7 +268,7 @@ export default function App() {
         id: "server",
         type: "server",
         position: { x: 760, y: 300 },
-        data: { label: "Server", detail: "FedAvg aggregation" },
+        data: { label: "Server", detail: "Simple + weighted mean" },
       },
       ...Array.from({ length: numClients }, (_, clientId) => ({
         id: `client-${clientId}`,

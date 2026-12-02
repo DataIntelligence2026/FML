@@ -227,7 +227,7 @@ def build_apps(clients, X_test, y_test, threshold, num_rounds, history, aggregat
                     unweighted.append(np.mean(valid, axis=0))
                 return arrays, metrics
 
-        strategy = CompareFedAvg(fraction_train=1.0, fraction_evaluate=0.0)
+        strategy = CompareFedAvg(fraction_train=1.0, fraction_evaluate=0.0, min_train_nodes=1, min_available_nodes=1)
         strategy.start(
             grid=grid,
             initial_arrays=ArrayRecord(numpy_ndarrays=[np.zeros(len(y_test), dtype=np.float32)]),
@@ -362,6 +362,7 @@ def run_experiment(config=None, active_client_ids=None, progress=None):
         "Federated GBM weighted mean": metrics_from_probs(aggregated[-1], y_test, cfg["GBM_THRESHOLD"]),
     }
     client_rows = []
+    active_rows = sum(client.num_examples for client in active_clients)
     for client in clients:
         counts = client.class_counts
         client_rows.append(
@@ -369,6 +370,8 @@ def run_experiment(config=None, active_client_ids=None, progress=None):
                 "client": client.client_id,
                 "rows": int(client.num_examples),
                 "share": float(client.num_examples / len(y)),
+                "simple_weight": 1 / len(active_clients) if client.client_id in active_client_ids else 0.0,
+                "weighted_weight": client.num_examples / active_rows if client.client_id in active_client_ids else 0.0,
                 "<=50K": int(counts[0]),
                 ">50K": int(counts[1]),
                 "connected": client.client_id in active_client_ids,
