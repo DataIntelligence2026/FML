@@ -13,7 +13,7 @@ transition: fade
   <h1>Federated<br><span>gradient boosting</span></h1>
   <p>IID vs non-IID income prediction on UCI Adult</p>
   <div class="cover-rule"></div>
-  <div class="cover-foot">Simon Koller · Florian Schmid</div>
+  <div class="cover-foot">Simon Koller · Florian Schmid · Jonas Beer</div>
 </div>
 
 <!-- 0:30 · Introduce the research question: how does label skew change the gap between local prediction averaging and a central model? -->
