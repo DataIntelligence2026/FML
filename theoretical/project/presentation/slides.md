@@ -9,7 +9,7 @@ transition: fade
 ---
 
 <div class="cover">
-  <div class="eyebrow">FML · Research project Group 6</div>
+  <div class="eyebrow">FML · Group 6 · Research project</div>
   <h1>Federated<br><span>gradient boosting</span></h1>
   <p>IID vs non-IID income prediction on UCI Adult</p>
   <div class="cover-rule"></div>
