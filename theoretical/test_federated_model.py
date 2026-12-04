@@ -1,9 +1,12 @@
+import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import torch
 
-from federated_core import fit_central_gbm, make_label_skew_partitions, normalize_config
+from federated_core import fit_central_gbm, make_label_skew_partitions, normalize_config, prepare_data
 from federated_model import BinaryMLP, get_parameters, predict_proba, set_parameters, train_local
 from federated_tree import (
     GradientBoostingClient,
@@ -19,6 +22,28 @@ def toy_data(seed=0, rows=180):
     features = rng.normal(size=(rows, 3))
     labels = ((features[:, 0] + 0.3 * features[:, 1]) > 0).astype(int)
     return features, labels
+
+
+def practical_frame(rows=60, bank="Bank A"):
+    return pd.DataFrame(
+        {
+            "institute": [bank] * rows,
+            "age": range(rows),
+            "workclass": ["Private"] * rows,
+            "education": ["Bachelors"] * rows,
+            "educational-num": [13] * rows,
+            "marital-status": ["Married"] * rows,
+            "occupation": ["Exec"] * rows,
+            "relationship": ["Husband"] * rows,
+            "race": ["White"] * rows,
+            "gender": ["Male"] * rows,
+            "capital-gain": [0] * rows,
+            "capital-loss": [0] * rows,
+            "hours-per-week": [40] * rows,
+            "native-country": ["United-States"] * rows,
+            "income": [">50K" if index % 2 else "<=50K" for index in range(rows)],
+        }
+    )
 
 
 class FederatedModelTest(unittest.TestCase):
@@ -134,6 +159,51 @@ class FederatedModelTest(unittest.TestCase):
         self.assertEqual(searched.model.max_depth, 1)
         self.assertEqual(searched.best_params, {"n_estimators": 4, "max_depth": 1})
         self.assertIsInstance(searched.best_score, float)
+
+    def test_prepare_data_accepts_practical_schema_and_splits_without_test_file(self):
+        rows = 60
+        with tempfile.TemporaryDirectory() as directory:
+            train_path = Path(directory) / "BankA.csv"
+            practical_frame(rows).to_csv(train_path, index=False)
+            config = normalize_config({"TRAIN_DATA": str(train_path), "TEST_DATA": None, "SEED": 1})
+            partitions, X, y, X_test, y_test = prepare_data(config, [0])
+
+        self.assertIsNone(partitions)
+        self.assertEqual(len(y) + len(y_test), rows)
+        self.assertEqual(set(np.unique(y_test)), {0, 1})
+        self.assertEqual(X.shape[0], len(y))
+        self.assertEqual(X_test.shape[0], len(y_test))
+        self.assertGreater(X.shape[1], 1)
+
+    def test_prepare_data_uses_one_file_per_client(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bank_a = Path(directory) / "BankA.csv"
+            bank_b = Path(directory) / "BankB.csv"
+            practical_frame(40, "Bank A").to_csv(bank_a, index=False)
+            practical_frame(100, "Bank B").to_csv(bank_b, index=False)
+            config = normalize_config(
+                {
+                    "TRAIN_DATA": None,
+                    "TEST_DATA": "/no/such/server/test.csv",
+                    "CLIENT_DATA": {"0": str(bank_a), "1": str(bank_b)},
+                    "SEED": 1,
+                }
+            )
+            partitions, X, y, X_test, y_test = prepare_data(config, [0, 1])
+
+        self.assertEqual(len(partitions), 2)
+        self.assertEqual(len(partitions[0][1]), 32)
+        self.assertEqual(len(partitions[1][1]), 80)
+        self.assertEqual(X.shape[1], partitions[0][0].shape[1])
+        self.assertEqual(X.shape[1], partitions[1][0].shape[1])
+        self.assertEqual(len(y_test), 28)
+        self.assertEqual(sum(len(partition[1]) for partition in partitions) + len(y_test), 140)
+        self.assertEqual(set(np.unique(y_test)), {0, 1})
+
+    def test_server_data_is_required_without_client_files(self):
+        config = normalize_config({"TRAIN_DATA": None, "TEST_DATA": None})
+        with self.assertRaises(ValueError):
+            prepare_data(config, [0])
 
     def test_normalize_config_keeps_per_client_gbm_settings(self):
         config = normalize_config(

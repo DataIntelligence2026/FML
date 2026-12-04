@@ -17,7 +17,9 @@ class DispatchTest(unittest.TestCase):
     def test_get_config(self):
         response = asyncio.run(dispatch({"jsonrpc": "2.0", "id": 1, "method": "get_config"}, FakeWebSocket()))
         self.assertEqual(response["result"]["NUM_CLIENTS"], 5)
-        self.assertEqual(response["result"]["FEDERATION_MODE"], "mlp_fedavg")
+        self.assertEqual(response["result"]["FEDERATION_MODE"], "gbm_tree_merge")
+        self.assertIsNone(response["result"]["TRAIN_DATA"])
+        self.assertIsNone(response["result"]["TEST_DATA"])
 
     def test_unknown_method(self):
         response = asyncio.run(dispatch({"jsonrpc": "2.0", "id": 2, "method": "missing"}, FakeWebSocket()))

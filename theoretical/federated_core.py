@@ -10,7 +10,7 @@ import torch
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import GradientBoostingClassifier
 from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, roc_auc_score
-from sklearn.model_selection import GridSearchCV, StratifiedKFold
+from sklearn.model_selection import GridSearchCV, StratifiedKFold, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
@@ -29,15 +29,17 @@ from federated_tree import (
     normalize_gbm_params,
 )
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent.parent
 
 DEFAULT_CONFIG = {
     "NUM_CLIENTS": 5,
     "WEIGHTS": [0.2, 0.2, 0.2, 0.2, 0.2],
     "SEED": 42,
     "NUM_ROUNDS": 10,
-    "FEDERATION_MODE": "mlp_fedavg",
-    "DATA": "project/dataset",
+    "FEDERATION_MODE": "gbm_tree_merge",
+    "TRAIN_DATA": None,
+    "TEST_DATA": None,
+    "CLIENT_DATA": None,
     "POSITIVE_WEIGHTS": None,
     "MLP_HIDDEN_SIZES": [64, 32],
     "MLP_DROPOUT": 0.2,
@@ -66,6 +68,10 @@ DEFAULT_CONFIG = {
     "CLIENT_OPTIMIZED": None,
     "CLIENT_USE_SERVER_PARAMS": None,
 }
+
+AUTO_TEST_SIZE = 0.2
+COLUMN_ALIASES = {"educational-num": "education-num", "gender": "sex"}
+DROP_COLUMNS = ("fnlwgt", "education", "institute")
 
 
 def normalize_client_map(value, name):
@@ -103,6 +109,22 @@ def normalize_config(config=None):
         raise ValueError("FEDERATION_MODE must be mlp_fedavg or gbm_tree_merge")
     merged["GBM_PARAMS"] = normalize_gbm_params(merged["GBM_PARAMS"])
     merged["GBM_PARAM_GRID"] = normalize_gbm_grid(merged["GBM_PARAM_GRID"])
+    train_data = merged["TRAIN_DATA"]
+    if train_data is not None:
+        if not isinstance(train_data, str):
+            raise ValueError("TRAIN_DATA must be a file path or null")
+        merged["TRAIN_DATA"] = train_data.strip() or None
+    test_data = merged["TEST_DATA"]
+    if test_data is not None:
+        if not isinstance(test_data, str):
+            raise ValueError("TEST_DATA must be a file path or null")
+        merged["TEST_DATA"] = test_data.strip() or None
+    client_data = normalize_client_map(merged["CLIENT_DATA"], "CLIENT_DATA")
+    for key, value in client_data.items():
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"CLIENT_DATA[{key}] must be a non-empty file path")
+        client_data[key] = value.strip()
+    merged["CLIENT_DATA"] = client_data or None
     client_params = normalize_client_map(merged["CLIENT_PARAMS"], "CLIENT_PARAMS")
     merged["CLIENT_PARAMS"] = {
         key: normalize_gbm_params(value, f"CLIENT_PARAMS[{key}]") for key, value in client_params.items()
@@ -145,24 +167,26 @@ def resolve_data_path(value):
     return path if path.is_absolute() else BASE_DIR / path
 
 
-def load(filename, data_dir):
-    frame = pd.read_csv(resolve_data_path(data_dir) / filename)
+def load_csv(value):
+    path = resolve_data_path(value)
+    if not path.is_file():
+        raise FileNotFoundError(f"Dataset file not found: {path}")
+    frame = pd.read_csv(path)
+    frame = frame.rename(columns={key: name for key, name in COLUMN_ALIASES.items() if key in frame.columns})
     for column in frame.select_dtypes(exclude="number").columns:
-        frame[column] = frame[column].str.strip()
-    frame["income"] = frame["income"].eq(">50K").astype(int)
+        frame[column] = frame[column].str.strip().replace({"?": np.nan, "*": np.nan, "": np.nan})
+    frame["income"] = frame["income"].str.rstrip(".").eq(">50K").astype(int)
     return frame
 
 
 def engineer(frame):
-    frame = frame.drop(columns=["fnlwgt", "education"]).copy()
+    frame = frame.drop(columns=[column for column in DROP_COLUMNS if column in frame.columns]).copy()
     frame["has_capital_gain"] = frame["capital-gain"].gt(0).astype(int)
     frame["has_capital_loss"] = frame["capital-loss"].gt(0).astype(int)
     return frame
 
 
-def prepare_data(config):
-    train = engineer(load("train.csv", config["DATA"]))
-    test = engineer(load("test.csv", config["DATA"]))
+def encode_frames(train, test):
     numeric = train.select_dtypes(include="number").columns.drop("income").tolist()
     categorical = [column for column in train.columns if column not in numeric + ["income"]]
     preprocessor = ColumnTransformer(
@@ -175,7 +199,60 @@ def prepare_data(config):
     y = train["income"].to_numpy()
     X_test = preprocessor.transform(test.drop(columns="income")).astype(np.float32)
     y_test = test["income"].to_numpy()
-    return X, y, X_test, y_test
+    return preprocessor, X, y, X_test, y_test
+
+
+def prepare_data(config, active_client_ids=None):
+    if active_client_ids is None:
+        active_client_ids = list(range(config["NUM_CLIENTS"]))
+    client_data = config["CLIENT_DATA"]
+    if not client_data:
+        if not config["TRAIN_DATA"]:
+            raise ValueError("TRAIN_DATA is required unless every active client has its own data file")
+        train = engineer(load_csv(config["TRAIN_DATA"]))
+        if config["TEST_DATA"]:
+            test = engineer(load_csv(config["TEST_DATA"]))
+        else:
+            train, test = train_test_split(
+                train,
+                test_size=AUTO_TEST_SIZE,
+                random_state=config["SEED"],
+                stratify=train["income"],
+            )
+        _, X, y, X_test, y_test = encode_frames(train, test)
+        return None, X, y, X_test, y_test
+
+    missing = [client_id for client_id in active_client_ids if str(client_id) not in client_data]
+    if missing:
+        raise ValueError(f"CLIENT_DATA is missing for active clients: {missing}")
+    paths = {client_id: client_data[str(client_id)] for client_id in active_client_ids}
+    unique_paths = list(dict.fromkeys(paths.values()))
+
+    train_frames = {}
+    test_frames = []
+    for path in unique_paths:
+        frame = engineer(load_csv(path))
+        split_train, split_test = train_test_split(
+            frame,
+            test_size=AUTO_TEST_SIZE,
+            random_state=config["SEED"],
+            stratify=frame["income"],
+        )
+        train_frames[path] = split_train
+        test_frames.append(split_test)
+    test = pd.concat(test_frames, ignore_index=True)
+
+    pooled = pd.concat([train_frames[path] for path in paths.values()], ignore_index=True)
+    preprocessor, X, y, X_test, y_test = encode_frames(pooled, test)
+    encoded = {
+        path: (
+            preprocessor.transform(frame.drop(columns="income")).astype(np.float32),
+            frame["income"].to_numpy(),
+        )
+        for path, frame in train_frames.items()
+    }
+    partitions = [encoded[paths[client_id]] for client_id in active_client_ids]
+    return partitions, X, y, X_test, y_test
 
 
 def client_sizes(n, num_clients, weights, seed):
@@ -509,27 +586,31 @@ def run_experiment(config=None, active_client_ids=None, progress=None):
         raise ValueError("connected client IDs are outside the configured client range")
 
     if progress:
-        progress({"stage": "preparing", "message": "Loading and preprocessing UCI Adult"})
-    X, y, X_test, y_test = prepare_data(cfg)
+        progress({"stage": "preparing", "message": "Loading and preprocessing dataset"})
+    partitions, X, y, X_test, y_test = prepare_data(cfg, active_client_ids)
     input_dim = int(X.shape[1])
-    weights = cfg["WEIGHTS"]
-    if isinstance(weights, dict):
-        weights = [weights.get(str(client_id), weights.get(client_id)) for client_id in active_client_ids]
-        if any(value is None for value in weights):
-            raise ValueError("WEIGHTS is missing an active client")
-    if cfg["POSITIVE_WEIGHTS"] is not None:
-        if len(cfg["POSITIVE_WEIGHTS"]) != len(active_client_ids):
-            raise ValueError("POSITIVE_WEIGHTS must have one entry per active client")
-        partitions, sizes, used_weights = make_label_skew_partitions(
-            X,
-            y,
-            len(active_client_ids),
-            weights,
-            cfg["POSITIVE_WEIGHTS"],
-            cfg["SEED"],
-        )
+    if partitions is not None:
+        sizes = np.array([len(partition[1]) for partition in partitions])
+        used_weights = sizes / sizes.sum()
     else:
-        partitions, sizes, used_weights = make_partitions(X, y, len(active_client_ids), weights, cfg["SEED"])
+        weights = cfg["WEIGHTS"]
+        if isinstance(weights, dict):
+            weights = [weights.get(str(client_id), weights.get(client_id)) for client_id in active_client_ids]
+            if any(value is None for value in weights):
+                raise ValueError("WEIGHTS is missing an active client")
+        if cfg["POSITIVE_WEIGHTS"] is not None:
+            if len(cfg["POSITIVE_WEIGHTS"]) != len(active_client_ids):
+                raise ValueError("POSITIVE_WEIGHTS must have one entry per active client")
+            partitions, sizes, used_weights = make_label_skew_partitions(
+                X,
+                y,
+                len(active_client_ids),
+                weights,
+                cfg["POSITIVE_WEIGHTS"],
+                cfg["SEED"],
+            )
+        else:
+            partitions, sizes, used_weights = make_partitions(X, y, len(active_client_ids), weights, cfg["SEED"])
     if cfg["FEDERATION_MODE"] == "gbm_tree_merge":
         clients, merged, simple_merged, ensemble_probs = run_gbm_tree_merge(
             cfg, active_client_ids, partitions, X_test, progress

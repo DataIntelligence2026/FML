@@ -6,7 +6,9 @@ export interface ClientConfig {
   SEED: number;
   NUM_ROUNDS: number;
   FEDERATION_MODE: FederationMode;
-  DATA: string;
+  TRAIN_DATA: string | null;
+  TEST_DATA: string | null;
+  CLIENT_DATA?: Record<string, string> | null;
   POSITIVE_WEIGHTS?: number[] | null;
   MLP_HIDDEN_SIZES: number[];
   MLP_DROPOUT: number;

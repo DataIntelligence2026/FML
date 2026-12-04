@@ -377,6 +377,18 @@ td {
   font-size: 11px;
 }
 
+.node-field {
+  display: grid;
+  gap: 2px;
+  color: #64748b;
+  font-size: 10px;
+}
+
+.node-field input {
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
 .node-overview {
   display: grid;
   grid-template-columns: 1fr 1fr;

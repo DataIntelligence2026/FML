@@ -18,6 +18,13 @@ import { RpcClient, type Progress } from "./rpc";
 import type { ClientConfig, ClientRow, Report } from "./types";
 
 const RPC_URL = "ws://127.0.0.1:8765";
+const DATASET_FILES = [
+  "theoretical/project/dataset/train.csv",
+  "theoretical/project/dataset/test.csv",
+  "practical/dataset/BankA.csv",
+  "practical/dataset/BankB.csv",
+  "practical/dataset/BankC.csv",
+];
 
 type Params = Record<string, number>;
 
@@ -39,6 +46,7 @@ interface FlowNodeData extends Record<string, unknown> {
   detail: string;
   connected?: boolean;
   dataPath?: string;
+  dataPlaceholder?: string;
   params?: Params;
   useServerParams?: boolean;
   optimized?: boolean;
@@ -47,6 +55,7 @@ interface FlowNodeData extends Record<string, unknown> {
   onParamChange?: (key: string, value: number) => void;
   onToggleServerParams?: (value: boolean) => void;
   onToggleOptimized?: (value: boolean) => void;
+  onDataPathChange?: (value: string) => void;
   onDisconnect?: () => void;
 }
 
@@ -152,6 +161,17 @@ function ClientNode({ data }: NodeProps) {
             Optimize locally (grid search)
           </label>
         </>
+      )}
+      {node.onDataPathChange && (
+        <label className="node-field">
+          <span>Data file</span>
+          <input
+            list="dataset-files"
+            value={node.dataPath ?? ""}
+            placeholder={node.dataPlaceholder ?? "Use train file"}
+            onChange={(event) => node.onDataPathChange?.(event.target.value)}
+          />
+        </label>
       )}
       <OverviewView overview={node.overview} />
       {node.optimized && node.best && (
@@ -331,6 +351,17 @@ export default function App() {
     );
   }, []);
 
+  const updateClientData = useCallback((id: number, value: string) => {
+    setConfig((current) => {
+      if (!current) return current;
+      const next = { ...(current.CLIENT_DATA ?? {}) };
+      const key = String(id);
+      if (value) next[key] = value;
+      else delete next[key];
+      return { ...current, CLIENT_DATA: Object.keys(next).length ? next : null };
+    });
+  }, []);
+
   const serverOverview = useMemo<Overview | null>(() => {
     if (!report) return null;
     return {
@@ -359,7 +390,15 @@ export default function App() {
                 config?.FEDERATION_MODE === "gbm_tree_merge"
                   ? "FedTree · merged GBM trees"
                   : "FedAvg · global MLP",
-              dataPath: config?.DATA ?? "",
+              dataPath: config
+                ? config.CLIENT_DATA
+                  ? "Client data files · 20% held out per file"
+                  : config.TRAIN_DATA
+                    ? config.TEST_DATA
+                      ? `${config.TRAIN_DATA} + ${config.TEST_DATA}`
+                      : `${config.TRAIN_DATA} (auto 20% test split)`
+                    : ""
+                : "",
               overview: serverOverview,
             },
           };
@@ -374,6 +413,12 @@ export default function App() {
           data: {
             ...node.data,
             detail: treeMergeMode ? "Local GBM" : "Local MLP",
+            dataPath: config?.CLIENT_DATA?.[String(id)] ?? "",
+            dataPlaceholder: config?.CLIENT_DATA
+              ? "Required"
+              : config?.TRAIN_DATA
+                ? "Use server train file"
+                : "Required",
             connected: activeIds.includes(id),
             params: treeMergeMode ? params : undefined,
             useServerParams: settings?.useServerParams ?? true,
@@ -385,6 +430,7 @@ export default function App() {
             onParamChange: (key: string, value: number) => updateClientParam(id, key, value),
             onToggleServerParams: (value: boolean) => updateClientSetting(id, { useServerParams: value }),
             onToggleOptimized: (value: boolean) => updateClientSetting(id, { optimized: value }),
+            onDataPathChange: (value: string) => updateClientData(id, value),
             onDisconnect: () => setEdges((current) => current.filter((edge) => edge.source !== node.id)),
           },
         };
@@ -399,6 +445,7 @@ export default function App() {
       setEdges,
       updateClientParam,
       updateClientSetting,
+      updateClientData,
     ],
   );
 
@@ -524,6 +571,11 @@ export default function App() {
 
   return (
     <div className="app">
+      <datalist id="dataset-files">
+        {DATASET_FILES.map((path) => (
+          <option key={path} value={path} />
+        ))}
+      </datalist>
       <main className="canvas">
         <header className="canvas-header">
           <div>
@@ -690,9 +742,27 @@ export default function App() {
                   </label>
                 )}
                 <label>
-                  Data path
-                  <input value={config.DATA} onChange={(event) => update({ DATA: event.target.value })} />
+                  Server train file (optional)
+                  <input
+                    list="dataset-files"
+                    placeholder="Only needed when clients use the server data"
+                    value={config.TRAIN_DATA ?? ""}
+                    onChange={(event) => update({ TRAIN_DATA: event.target.value || null })}
+                  />
                 </label>
+                <label>
+                  Server test file (optional)
+                  <input
+                    list="dataset-files"
+                    placeholder="Leave blank to split the server train file"
+                    value={config.TEST_DATA ?? ""}
+                    onChange={(event) => update({ TEST_DATA: event.target.value || null })}
+                  />
+                </label>
+                <p className="hint">
+                  Paths are relative to the repository root. If every connected client has its own data file,
+                  the server files are not needed and 20% of each client file is held out for testing.
+                </p>
 
                 {config.FEDERATION_MODE === "mlp_fedavg" && (
                   <>
@@ -835,6 +905,7 @@ export default function App() {
                 </label>
                 <p className="hint">
                   Leave blank for IID partitions. For label skew, enter one positive number per connected client.
+                  Per-client data files on the nodes replace these weights.
                 </p>
               </div>
             )}
