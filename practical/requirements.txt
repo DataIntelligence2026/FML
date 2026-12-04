@@ -1,0 +1,8 @@
+# Versions used to execute notebook.ipynb successfully with Python 3.11.
+numpy==1.26.4
+pandas==2.2.2
+matplotlib==3.10.0
+scipy==1.14.1
+scikit-learn==1.6.0
+ipython==8.27.0
+ipykernel==6.29.5
