@@ -3,7 +3,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 repo_root=$(git rev-parse --show-toplevel)
-python_bin=${PYTHON_BIN:-"$repo_root/.venv-sim/bin/python"}
+python_bin=${PYTHON_BIN:-"${VIRTUAL_ENV:-$repo_root/venv}/bin/python"}
+if [[ ! -x "$python_bin" ]]; then
+  python_bin="$repo_root/.venv-sim/bin/python"
+fi
 if [[ ! -x "$python_bin" ]]; then
   python_bin="$repo_root/.venv/bin/python"
 fi

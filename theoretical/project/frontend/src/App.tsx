@@ -109,7 +109,6 @@ function ServerNode({ data }: NodeProps) {
       <strong>{node.label}</strong>
       <span>{node.detail}</span>
       {node.dataPath && <span className="node-meta">{node.dataPath}</span>}
-      {node.params && node.onParamChange && <ParamInputs params={node.params} onChange={node.onParamChange} />}
       <OverviewView overview={node.overview} />
     </div>
   );
@@ -137,7 +136,7 @@ function ClientNode({ data }: NodeProps) {
               checked={Boolean(node.useServerParams)}
               onChange={(event) => node.onToggleServerParams?.(event.target.checked)}
             />
-            Use server hyperparameters
+            Use server GBM params
           </label>
           <ParamInputs
             params={node.params}
@@ -150,13 +149,13 @@ function ClientNode({ data }: NodeProps) {
               checked={Boolean(node.optimized)}
               onChange={(event) => node.onToggleOptimized?.(event.target.checked)}
             />
-            Optimized (Grid Search)
+            Optimize locally (grid search)
           </label>
         </>
       )}
       <OverviewView overview={node.overview} />
-      {node.best && (node.best.params || node.best.score !== null) && (
-        <span className="node-best">best score: {node.best.score?.toFixed(3) ?? "-"}</span>
+      {node.optimized && node.best && (
+        <span className="node-best">best CV F1: {node.best.score?.toFixed(3) ?? "-"}</span>
       )}
     </div>
   );
@@ -203,8 +202,10 @@ export default function App() {
   const [status, setStatus] = useState("Connecting…");
   const [error, setError] = useState("");
   const [config, setConfig] = useState<ClientConfig | null>(null);
+  const [hiddenDraft, setHiddenDraft] = useState("64, 32");
   const [gridDraft, setGridDraft] = useState("{}");
   const [clientSettings, setClientSettings] = useState<Record<number, ClientSettings>>({});
+  const [positiveWeightsDraft, setPositiveWeightsDraft] = useState("");
   const [weights, setWeights] = useState<Record<number, number>>({});
   const [sidebarView, setSidebarView] = useState<"parameters" | "report">("parameters");
   const [nodes, setNodes, onNodesChange] = useNodesState([] as Node[]);
@@ -245,13 +246,15 @@ export default function App() {
   useEffect(() => {
     if (!config || configLoaded.current) return;
     configLoaded.current = true;
+    setHiddenDraft(config.MLP_HIDDEN_SIZES.join(", "));
     setGridDraft(JSON.stringify(config.GBM_PARAM_GRID, null, 2));
+    setPositiveWeightsDraft(config.POSITIVE_WEIGHTS ? config.POSITIVE_WEIGHTS.join(", ") : "");
   }, [config]);
 
   useEffect(() => {
     if (!config || !numClients) return;
     const base = config.GBM_PARAMS;
-    const optimized = config.OPTIMIZED;
+    const optimized = config.GBM_OPTIMIZED;
     setClientSettings(() => {
       const next: Record<number, ClientSettings> = {};
       for (let id = 0; id < numClients; id++) {
@@ -268,17 +271,17 @@ export default function App() {
         id: "server",
         type: "server",
         position: { x: 760, y: 300 },
-        data: { label: "Server", detail: "Simple + weighted mean" },
+        data: { label: "Server", detail: "FedAvg · global MLP" },
       },
       ...Array.from({ length: numClients }, (_, clientId) => ({
         id: `client-${clientId}`,
         type: "client",
         position: { x: 40, y: 40 + clientId * 320 },
-        data: { label: `Client ${clientId}`, detail: "HistGradientBoosting", connected: false },
+        data: { label: `Client ${clientId}`, detail: "Local MLP", connected: false },
       })),
     ]);
     setEdges([]);
-  }, [numClients]);
+  }, [numClients, setNodes, setEdges]);
 
   const activeIds = useMemo(
     () =>
@@ -308,7 +311,7 @@ export default function App() {
     setConfig((current) => (current ? { ...current, ...patch } : current));
   }, []);
 
-  const updateServerParam = useCallback((key: string, value: number) => {
+  const updateGbmParam = useCallback((key: string, value: number) => {
     setConfig((current) =>
       current ? { ...current, GBM_PARAMS: { ...current.GBM_PARAMS, [key]: value } } : current,
     );
@@ -352,29 +355,33 @@ export default function App() {
             ...node,
             data: {
               ...node.data,
+              detail:
+                config?.FEDERATION_MODE === "gbm_tree_merge"
+                  ? "FedTree · merged GBM trees"
+                  : "FedAvg · global MLP",
               dataPath: config?.DATA ?? "",
-              params: config?.GBM_PARAMS ?? {},
               overview: serverOverview,
-              onParamChange: updateServerParam,
             },
           };
         }
         const id = Number(node.id.replace("client-", ""));
         const settings = clientSettings[id];
         const row = clientRows.get(id);
+        const treeMergeMode = config?.FEDERATION_MODE === "gbm_tree_merge";
         const params = settings && !settings.useServerParams ? settings.params : config?.GBM_PARAMS ?? {};
         return {
           ...node,
           data: {
             ...node.data,
+            detail: treeMergeMode ? "Local GBM" : "Local MLP",
             connected: activeIds.includes(id),
-            params,
+            params: treeMergeMode ? params : undefined,
             useServerParams: settings?.useServerParams ?? true,
             optimized: settings?.optimized ?? false,
             overview: row
               ? { rows: row.rows, share: row.share, low: row["<=50K"], high: row[">50K"] }
               : null,
-            best: row ? { params: row.best_params, score: row.best_score } : null,
+            best: treeMergeMode && row ? { params: row.best_params ?? null, score: row.best_score ?? null } : null,
             onParamChange: (key: string, value: number) => updateClientParam(id, key, value),
             onToggleServerParams: (value: boolean) => updateClientSetting(id, { useServerParams: value }),
             onToggleOptimized: (value: boolean) => updateClientSetting(id, { optimized: value }),
@@ -382,7 +389,17 @@ export default function App() {
           },
         };
       }),
-    [nodes, activeIds, clientSettings, config, serverOverview, clientRows, updateServerParam, updateClientParam, updateClientSetting],
+    [
+      nodes,
+      activeIds,
+      clientSettings,
+      config,
+      serverOverview,
+      clientRows,
+      setEdges,
+      updateClientParam,
+      updateClientSetting,
+    ],
   );
 
   const onConnect = useCallback((connection: Connection) => {
@@ -404,12 +421,12 @@ export default function App() {
         style: { stroke: "#38bdf8" },
       },
     ]);
-  }, []);
+  }, [setEdges]);
 
   const onEdgesDelete = useCallback((deleted: Edge[]) => {
     const ids = new Set(deleted.map((edge) => edge.id));
     setEdges((current) => current.filter((edge) => !ids.has(edge.id)));
-  }, []);
+  }, [setEdges]);
 
   const run = async () => {
     if (!config || !rpcRef.current) return;
@@ -418,6 +435,53 @@ export default function App() {
       return;
     }
     try {
+      const hiddenSizes = hiddenDraft
+        .split(",")
+        .map((value) => value.trim())
+        .filter(Boolean)
+        .map(Number);
+      if (hiddenSizes.some((value) => !Number.isInteger(value) || value < 1)) {
+        throw new Error("Hidden sizes must be positive integers, for example: 64, 32");
+      }
+      const positiveWeights = positiveWeightsDraft.trim()
+        ? positiveWeightsDraft
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean)
+            .map(Number)
+        : null;
+      if (positiveWeights && positiveWeights.length !== activeIds.length) {
+        throw new Error(`Positive label weights must have one value per connected client (${activeIds.length}).`);
+      }
+      if (positiveWeights && positiveWeights.some((value) => !Number.isFinite(value) || value <= 0)) {
+        throw new Error("Positive label weights must be positive numbers.");
+      }
+      const usesLocalGrid =
+        config.FEDERATION_MODE === "gbm_tree_merge" &&
+        activeIds.some((id) => clientSettings[id]?.optimized);
+      let gbmParamGrid = config.GBM_PARAM_GRID;
+      if (config.GBM_OPTIMIZED || usesLocalGrid) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(gridDraft);
+        } catch {
+          throw new Error("GBM parameter grid must be valid JSON.");
+        }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || Object.keys(parsed).length === 0) {
+          throw new Error("GBM parameter grid must be a non-empty JSON object.");
+        }
+        gbmParamGrid = {};
+        for (const [key, values] of Object.entries(parsed as Record<string, unknown>)) {
+          if (!Array.isArray(values) || values.length === 0) {
+            throw new Error(`GBM parameter grid for ${key} must be a non-empty list.`);
+          }
+          const numeric = values.map(Number);
+          if (numeric.some((value) => !Number.isFinite(value))) {
+            throw new Error(`GBM parameter grid for ${key} must contain numbers.`);
+          }
+          gbmParamGrid[key] = numeric;
+        }
+      }
       const weightsList = activeIds.map((id) => {
         const value = weights[id] ?? 1;
         if (!Number.isFinite(value) || value <= 0) {
@@ -427,17 +491,23 @@ export default function App() {
       });
       const clientParams: Record<string, Params> = {};
       const clientOptimized: Record<string, boolean> = {};
+      const clientUseServerParams: Record<string, boolean> = {};
       for (const id of activeIds) {
         const settings = clientSettings[id];
-        clientParams[String(id)] = settings && !settings.useServerParams ? settings.params : config.GBM_PARAMS;
-        clientOptimized[String(id)] = settings?.optimized ?? config.OPTIMIZED;
+        clientParams[String(id)] =
+          settings && !settings.useServerParams ? settings.params : config.GBM_PARAMS;
+        clientOptimized[String(id)] = settings?.optimized ?? false;
+        clientUseServerParams[String(id)] = settings?.useServerParams ?? true;
       }
       const nextConfig: ClientConfig = {
         ...config,
         WEIGHTS: weightsList,
-        GBM_PARAM_GRID: JSON.parse(gridDraft) as Record<string, number[]>,
+        POSITIVE_WEIGHTS: positiveWeights,
+        MLP_HIDDEN_SIZES: hiddenSizes,
+        GBM_PARAM_GRID: gbmParamGrid,
         CLIENT_PARAMS: clientParams,
         CLIENT_OPTIMIZED: clientOptimized,
+        CLIENT_USE_SERVER_PARAMS: clientUseServerParams,
       };
       setConfig(nextConfig);
       setRunning(true);
@@ -540,6 +610,24 @@ export default function App() {
                     </div>
                   ))}
                 </div>
+                {report.gbm_search.optimized && (
+                  <>
+                    <h3>Central GBM tuning</h3>
+                    <p className="hint">
+                      Best CV F1 (0.50 cut-off): {report.gbm_search.best_score?.toFixed(3) ?? "-"}
+                    </p>
+                    {report.gbm_search.best_params && <DataTable rows={[report.gbm_search.best_params]} />}
+                  </>
+                )}
+                {report.tree_merge?.enabled && (
+                  <>
+                    <h3>Federated tree merge</h3>
+                    <p className="hint">
+                      {report.tree_merge.num_trees} local trees merged into one model. This is a one-shot
+                      tree-list merge, not iterative FedAvg.
+                    </p>
+                  </>
+                )}
                 {Object.entries(report.charts)
                   .filter(([, source]) => source)
                   .map(([name, source]) => (
@@ -548,8 +636,12 @@ export default function App() {
                       <img src={source ?? ""} alt={name} />
                     </figure>
                   ))}
-                <h3>Rounds</h3>
-                <DataTable rows={report.history} />
+                {!report.tree_merge?.enabled && (
+                  <>
+                    <h3>Rounds</h3>
+                    <DataTable rows={report.history} />
+                  </>
+                )}
                 <h3>Clients</h3>
                 <DataTable rows={report.clients} />
               </div>
@@ -575,27 +667,140 @@ export default function App() {
                   <input type="number" value={config.SEED} onChange={(event) => update({ SEED: Number(event.target.value) })} />
                 </label>
                 <label>
-                  Rounds
-                  <input
-                    type="number"
-                    min={1}
-                    value={config.NUM_ROUNDS}
-                    onChange={(event) => update({ NUM_ROUNDS: Number(event.target.value) })}
-                  />
+                  Federation mode
+                  <select
+                    value={config.FEDERATION_MODE}
+                    onChange={(event) =>
+                      update({ FEDERATION_MODE: event.target.value as ClientConfig["FEDERATION_MODE"] })
+                    }
+                  >
+                    <option value="mlp_fedavg">Federated MLP (FedAvg)</option>
+                    <option value="gbm_tree_merge">Federated GBM (tree merge)</option>
+                  </select>
                 </label>
+                {config.FEDERATION_MODE === "mlp_fedavg" && (
+                  <label>
+                    Rounds
+                    <input
+                      type="number"
+                      min={1}
+                      value={config.NUM_ROUNDS}
+                      onChange={(event) => update({ NUM_ROUNDS: Number(event.target.value) })}
+                    />
+                  </label>
+                )}
                 <label>
-                  Threshold
+                  Data path
+                  <input value={config.DATA} onChange={(event) => update({ DATA: event.target.value })} />
+                </label>
+
+                {config.FEDERATION_MODE === "mlp_fedavg" && (
+                  <>
+                    <h3>Federated MLP</h3>
+                    <label>
+                      Hidden sizes
+                      <input value={hiddenDraft} onChange={(event) => setHiddenDraft(event.target.value)} />
+                    </label>
+                    <label>
+                      Dropout
+                      <input
+                        type="number"
+                        min={0}
+                        max={0.99}
+                        step={0.01}
+                        value={config.MLP_DROPOUT}
+                        onChange={(event) => update({ MLP_DROPOUT: Number(event.target.value) })}
+                      />
+                    </label>
+                    <label>
+                      Local epochs
+                      <input
+                        type="number"
+                        min={1}
+                        value={config.LOCAL_EPOCHS}
+                        onChange={(event) => update({ LOCAL_EPOCHS: Number(event.target.value) })}
+                      />
+                    </label>
+                    <label>
+                      Batch size
+                      <input
+                        type="number"
+                        min={1}
+                        value={config.BATCH_SIZE}
+                        onChange={(event) => update({ BATCH_SIZE: Number(event.target.value) })}
+                      />
+                    </label>
+                    <label>
+                      Learning rate
+                      <input
+                        type="number"
+                        min={0.0001}
+                        step={0.0001}
+                        value={config.LEARNING_RATE}
+                        onChange={(event) => update({ LEARNING_RATE: Number(event.target.value) })}
+                      />
+                    </label>
+                    <label>
+                      MLP threshold
+                      <input
+                        type="number"
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        value={config.THRESHOLD}
+                        onChange={(event) => update({ THRESHOLD: Number(event.target.value) })}
+                      />
+                    </label>
+                  </>
+                )}
+                <h3>{config.FEDERATION_MODE === "gbm_tree_merge" ? "Server GBM params" : "Central GBM baseline"}</h3>
+                {config.FEDERATION_MODE === "gbm_tree_merge" && (
+                  <p className="hint">
+                    A client uses these parameters only when its "Use server GBM params" checkbox is on.
+                  </p>
+                )}
+                {Object.entries(config.GBM_PARAMS).map(([key, value]) => (
+                  <label key={key}>
+                    {key.replaceAll("_", " ")}
+                    <input
+                      type="number"
+                      step="any"
+                      value={value}
+                      onChange={(event) => updateGbmParam(key, Number(event.target.value))}
+                    />
+                  </label>
+                ))}
+                <label>
+                  GBM threshold
                   <input
                     type="number"
+                    min={0}
+                    max={1}
                     step={0.01}
                     value={config.GBM_THRESHOLD}
                     onChange={(event) => update({ GBM_THRESHOLD: Number(event.target.value) })}
                   />
                 </label>
-                <label>
-                  Data path
-                  <input value={config.DATA} onChange={(event) => update({ DATA: event.target.value })} />
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={config.GBM_OPTIMIZED}
+                    onChange={(event) => update({ GBM_OPTIMIZED: event.target.checked })}
+                  />
+                  Optimize central GBM (Grid Search)
                 </label>
+                {(config.GBM_OPTIMIZED || config.FEDERATION_MODE === "gbm_tree_merge") && (
+                  <label>
+                    GBM parameter grid (JSON)
+                    <textarea rows={10} value={gridDraft} onChange={(event) => setGridDraft(event.target.value)} />
+                  </label>
+                )}
+                {config.FEDERATION_MODE === "gbm_tree_merge" && (
+                  <p className="hint">
+                    The grid is used by clients with "Optimize locally" enabled. Each client runs 3-fold CV
+                    with F1.
+                  </p>
+                )}
 
                 <h3>Client weights</h3>
                 {activeIds.length === 0 ? (
@@ -616,11 +821,21 @@ export default function App() {
                     </label>
                   ))
                 )}
-
                 <label>
-                  GBM param grid
-                  <textarea rows={10} value={gridDraft} onChange={(event) => setGridDraft(event.target.value)} />
+                  Positive label weights (optional)
+                  <input
+                    placeholder={
+                      activeIds.length
+                        ? `e.g. ${activeIds.map((_, index) => index + 1).join(", ")}`
+                        : "one value per connected client"
+                    }
+                    value={positiveWeightsDraft}
+                    onChange={(event) => setPositiveWeightsDraft(event.target.value)}
+                  />
                 </label>
+                <p className="hint">
+                  Leave blank for IID partitions. For label skew, enter one positive number per connected client.
+                </p>
               </div>
             )}
           </section>
