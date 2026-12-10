@@ -10,3 +10,4 @@ scikit-learn
 joblib
 ipykernel
 websockets
+xgboost>=2.0,<4.0

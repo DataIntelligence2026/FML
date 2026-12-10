@@ -5,3 +5,4 @@ __pycache__/
 theoretical/project/centralized_random_forest.joblib
 node_modules/
 dist/
+practical/artifacts/
