@@ -1,0 +1,19 @@
+[project]
+name = "fml"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "flwr-datasets[vision]>=0.5",
+    "flwr[simulation]>=1.21,<2.0",
+    "ipykernel",
+    "joblib",
+    "matplotlib",
+    "numpy",
+    "pandas",
+    "scikit-learn",
+    "seaborn",
+    "torch",
+    "torchvision",
+    "websockets",
+    "xgboost>=2.0,<4.0",
+]

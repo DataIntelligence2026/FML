@@ -273,6 +273,37 @@ figure img {
   border-radius: 8px;
 }
 
+.report-heading {
+  position: relative;
+}
+
+.report-help {
+  margin-left: 6px;
+  color: #475569;
+  cursor: help;
+}
+
+.report-tooltip {
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  left: 0;
+  width: max-content;
+  max-width: min(100%, 270px);
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #0f172a;
+  color: #fff;
+  font-size: 12px;
+  font-weight: normal;
+  visibility: hidden;
+}
+
+.report-help:is(:hover, :focus-visible) + .report-tooltip,
+.report-tooltip:hover {
+  visibility: visible;
+}
+
 .table-wrap {
   overflow-x: auto;
 }

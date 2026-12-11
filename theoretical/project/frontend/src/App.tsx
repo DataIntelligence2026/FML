@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Background,
   Controls,
@@ -193,6 +193,19 @@ function DataTable<T extends object>({ rows }: { rows: T[] }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+function ReportHeading({ label, hint }: { label: string; hint: string }) {
+  const hintId = useId();
+  return (
+    <h3 className="report-heading">
+      {label}
+      <span className="report-help" role="img" tabIndex={0} aria-label={`About ${label}`} aria-describedby={hintId}>
+        ⓘ
+      </span>
+      <span className="report-tooltip" id={hintId} role="tooltip">{hint}</span>
+    </h3>
   );
 }
 
@@ -638,11 +651,14 @@ export default function App() {
                   ))}
                 {!report.tree_merge?.enabled && (
                   <>
-                    <h3>Rounds</h3>
+                    <ReportHeading
+                      label="Rounds"
+                      hint="Test scores by round for Federated MLP weighted. Simple averages only the final round’s updates."
+                    />
                     <DataTable rows={report.history} />
                   </>
                 )}
-                <h3>Clients</h3>
+                <ReportHeading label="Clients" hint="Training rows, income counts, and weights per client." />
                 <DataTable rows={report.clients} />
               </div>
             )}
