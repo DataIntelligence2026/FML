@@ -53,12 +53,44 @@ LOCAL_NETS = [
 ]
 
 
+FEDERATED_NETS = [
+    dict(hidden=[64, 32], dropout=0.10, lr=0.002, batch=1024, local_epochs=2),
+    dict(hidden=[96, 48], dropout=0.15, lr=0.0015, batch=1024, local_epochs=3),
+]
+
+
+def tune_federated_network() -> None:
+    import torch
+    from theoretical.federated_model import set_parameters
+    from .federation import simulate
+    from .networks import new_network, probabilities
+
+    torch.set_num_threads(1)
+    validation = [read_split(bank, "validation") for bank in BANKS]
+    trials = defaultdict(dict)
+
+    def evaluate(recipe, step, arrays):
+        if step in (3, 5, 8, 10):
+            model = new_network(recipe, recipe["seed"])
+            set_parameters(model, arrays.to_numpy_ndarrays())
+            curves = [validation_curve(labels, probabilities(model, features))
+                      for features, labels in validation]
+            trials[recipe["candidate"], step][recipe["seed"]] = np.mean(curves, axis=0)
+
+    jobs = [dict(recipe, seed=seed, candidate=index, budget=10)
+            for index, recipe in enumerate(FEDERATED_NETS) for seed in SEEDS]
+    simulate(jobs, evaluate)
+    record_selection("nn_federated", trials, FEDERATED_NETS)
+
+
 def main(stage: str) -> None:
     if stage == "nn_central":
         tune_network("central", CENTRAL_NETS)
     elif stage == "nn_local":
         for bank in BANKS:
             tune_network(bank, LOCAL_NETS)
+    elif stage == "nn_federated":
+        tune_federated_network()
     else:
         raise ValueError(f"Unknown search stage: {stage}")
 

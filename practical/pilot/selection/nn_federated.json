@@ -1,0 +1,13 @@
+{
+  "hidden": [
+    64,
+    32
+  ],
+  "dropout": 0.1,
+  "lr": 0.002,
+  "batch": 1024,
+  "local_epochs": 2,
+  "budget": 8,
+  "threshold": 0.34,
+  "seed": 42
+}

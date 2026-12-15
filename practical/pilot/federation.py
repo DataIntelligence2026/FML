@@ -1,0 +1,153 @@
+"""One Flower simulation on this computer. Each client owns one bank."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+from hashlib import sha256
+
+os.environ.setdefault("FLWR_TELEMETRY_ENABLED", "0")
+os.environ.setdefault("RAY_USAGE_STATS_ENABLED", "0")
+
+import pandas as pd
+from flwr.app import ArrayRecord, ConfigRecord, Context, Message, MetricRecord, RecordDict
+from flwr.clientapp import ClientApp
+from flwr.serverapp import Grid, ServerApp
+from flwr.serverapp.strategy import FedAvg
+from flwr.simulation import run_simulation
+
+from practical.bank_data import load_manifest
+from .validation import BANKS
+
+
+def fingerprint(arrays: ArrayRecord) -> str:
+    return sha256(b"".join(layer.tobytes() for layer in arrays.to_numpy_ndarrays())).hexdigest()
+
+
+def network_update(bank: str, incoming: ArrayRecord, recipe: dict, step: int):
+    import torch
+    from theoretical.federated_model import get_parameters, set_parameters
+    from .networks import learn, new_network, training_tensors
+
+    torch.set_num_threads(1)
+    model = new_network(recipe, recipe["seed"])
+    # Continue the server model. Save the fingerprint before the first local update.
+    set_parameters(model, incoming.to_numpy_ndarrays())
+    loaded = fingerprint(ArrayRecord(numpy_ndarrays=get_parameters(model)))
+    train_data = training_tensors(bank)
+    seed = recipe["seed"] + 10 * step + BANKS.index(bank)
+    for _ in learn(model, train_data, recipe, recipe["local_epochs"], seed):
+        pass
+    return ArrayRecord(numpy_ndarrays=get_parameters(model)), loaded, len(train_data[1])
+
+
+def bank_app() -> ClientApp:
+    app = ClientApp()
+
+    @app.train()
+    def train(message: Message, context: Context) -> Message:
+        bank = BANKS[int(context.node_config["partition-id"])]
+        config = message.content["config"]
+        recipe = json.loads(config["recipe"])
+        step = config["server-round"]
+        update, loaded, count = network_update(bank, message.content["arrays"], recipe, step)
+        return Message(RecordDict({
+            "arrays": update,
+            "metrics": MetricRecord({"num-examples": count}),
+            "audit": ConfigRecord({"bank": bank, "step": step, "loaded": loaded}),
+        }), reply_to=message)
+
+    return app
+
+
+def check_replies(replies: list[Message], expected: tuple, step: int, sent: str, counts: dict):
+    received = {}
+    for reply in replies:
+        if reply.has_error():
+            raise RuntimeError(f"Step {step}: {reply.error.reason}")
+        audit = reply.content["audit"]
+        bank = audit["bank"]
+        if bank not in expected or bank in received or audit["step"] != step:
+            raise RuntimeError(f"Unexpected reply from {bank} at step {step}")
+        if audit["loaded"] != sent:
+            raise RuntimeError(f"{bank} loaded different weights at step {step}")
+        if reply.content["metrics"]["num-examples"] != counts[bank]:
+            raise RuntimeError(f"Incorrect training count for {bank}")
+        received[bank] = reply
+    if set(received) != set(expected):
+        raise RuntimeError(f"Missing replies at step {step}: {set(expected) - set(received)}")
+    return [received[bank] for bank in expected]
+
+
+def run_rounds(grid: Grid, recipe: dict, on_checkpoint=None):
+    """The strategy chooses clients and combines updates. Keep the handoff visible."""
+    from theoretical.federated_model import get_parameters
+    from .networks import new_network
+
+    strategy = FedAvg(min_train_nodes=3, min_available_nodes=3, weighted_by_key="num-examples")
+    initial = new_network(recipe, recipe["seed"])
+    shared = ArrayRecord(numpy_ndarrays=get_parameters(initial))
+    counts = {bank: sizes["train"] for bank, sizes in load_manifest()["rows"].items()}
+    history = []
+    for step in range(1, recipe["budget"] + 1):
+        sent = fingerprint(shared)
+        config = ConfigRecord({"recipe": json.dumps(recipe)})
+        requests = strategy.configure_train(step, shared, config, grid)
+        replies = list(grid.send_and_receive(requests, timeout=300))
+        replies = check_replies(replies, BANKS, step, sent, counts)
+        shared, _ = strategy.aggregate_train(step, replies)
+        after = fingerprint(shared)
+        if sent == after:
+            raise RuntimeError(f"No change at step {step}")
+        for reply in replies:
+            history.append({**reply.content["audit"], "server_sent": sent, "server_after": after,
+                            "training_rows": reply.content["metrics"]["num-examples"]})
+        if on_checkpoint:
+            on_checkpoint(recipe, step, shared)
+        else:
+            print(f"Step {step}/{recipe['budget']} | {sent[:12]} -> {after[:12]}", flush=True)
+    return shared, pd.DataFrame(history)
+
+
+def simulate(recipes: list[dict], on_checkpoint=None) -> list:
+    """Start Ray once. Each recipe begins with a fresh server model."""
+    server = ServerApp()
+    results = []
+
+    @server.main()
+    def main(grid: Grid, context: Context) -> None:
+        for recipe in recipes:
+            arrays, rounds = run_rounds(grid, recipe, on_checkpoint)
+            if on_checkpoint:
+                print("Validation run complete", recipe, flush=True)
+                results.append(None)
+            else:
+                results.append((arrays, rounds))
+
+    logger = logging.getLogger("flwr")
+    old_level = logger.level
+    try:
+        logger.setLevel(logging.WARNING)
+        run_simulation(
+            server_app=server, client_app=bank_app(), num_supernodes=len(BANKS),
+            backend_config={
+                "init_args": {"address": "local", "_node_ip_address": "127.0.0.1",
+                              "num_cpus": len(BANKS), "log_to_driver": False},
+                "client_resources": {"num_cpus": 1, "num_gpus": 0.0},
+            },
+        )
+    finally:
+        logger.setLevel(old_level)
+    if len(results) != len(recipes):
+        raise RuntimeError("The simulation did not finish all runs.")
+    return results
+
+
+def federated_network(recipe: dict):
+    from theoretical.federated_model import set_parameters
+    from .networks import new_network
+
+    (arrays, rounds), = simulate([recipe])
+    model = new_network(recipe, recipe["seed"])
+    set_parameters(model, arrays.to_numpy_ndarrays())
+    return model.eval(), rounds

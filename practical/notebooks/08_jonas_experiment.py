@@ -85,3 +85,64 @@ for bank in BANKS:
     local[bank] = fit_network(bank, recipe)
 
 display(selection_table(names))
+
+# %% [markdown]
+# ## 3. Train one shared network with Flower
+#
+# **FedAvg** sends the same starting weights to all three banks. Each bank trains for two epochs.
+# Flower multiplies each update by the bank's share of training rows, then adds the results.
+# The shared model returns to all three banks in the next round.
+#
+# The validation search compared two training plans at 3, 5, 8 and 10 rounds.
+# The selected network has 64 and 32 hidden units. Eight rounds give each row 16 passes.
+# The local optimizer restarts each round. The network keeps the shared weights.
+#
+# See [network_update and run_rounds](../pilot/federation.py) for the actual client and server code.
+# The simulation runs locally with Ray. Flower can show warnings about Windows and the Python launcher.
+
+# %%
+from practical.pilot.federation import federated_network
+
+shared_recipe = selected("nn_federated")
+display(selection_table(["nn_federated"]))
+shared, rounds = federated_network(shared_recipe)
+
+# %% [markdown]
+# **Check the handoff.** The server checks every bank's fingerprint after the bank loads the weights.
+# Each value in round 2 must match the server's output from round 1. This view shows 12 characters.
+
+# %%
+first_output = rounds.loc[rounds.step == 1, "server_after"].iloc[0]
+second_round = rounds.loc[rounds.step == 2].set_index("bank")
+assert set(second_round.index) == set(BANKS) and second_round.loaded.eq(first_output).all()
+print("Round 1 output:", first_output[:12])
+display(second_round.assign(loaded=second_round.loaded.str[:12])[["training_rows", "loaded"]])
+
+# %% [markdown]
+# ## 4. Compare the selected models on test rows
+#
+# Each bank tests the models on the same customers. F1 combines precision and recall.
+# A positive change means that the shared model achieved a higher F1 than the bank's own model.
+# The change is in percentage points. Check the false alarms (FP) and missed cases (FN) as well.
+#
+# The code reloads every checkpoint and checks its predictions and validation score before the test.
+# The last table also shows F1 at a common threshold of 0.50. This helps identify the effect of threshold selection.
+
+# %%
+from practical.pilot.report import evaluate
+
+models = {"central": central, **local, "federated": shared}
+results, folder = evaluate("nn", models, {"federated": rounds})
+display(results.pivot(index="bank", columns="method", values="f1").round(4))
+
+# %%
+changes = results[results.method.isin(["federated"])]
+display(changes.pivot(index="bank", columns="method", values="change_pp").round(2))
+display(results.set_index(["bank", "method"])[
+    ["test_rows", "threshold", "precision", "recall", "tp", "fp", "fn", "f1_at_0.5"]
+].round(4))
+
+# %% [markdown]
+# The comparison uses one final seed. The validation scores cover three seeds on the same splits.
+# Model sizes and training budgets differ. The comparison measures the selected systems as a whole.
+# It cannot isolate the effect of collaboration. A local simulation cannot prove privacy in production.
