@@ -10,11 +10,21 @@ from sklearn.metrics import f1_score
 
 from .boosting import matrix
 from .federation import check_replies
-from .tree_updates import decode, grow_trees
+from .tree_updates import continue_cycle, decode, grow_trees
+from .uncertainty import paired_intervals
 from .validation import BANKS, THRESHOLDS, training_rows, validation_curve
 
 
 class PilotTests(unittest.TestCase):
+    def test_paired_draws_keep_identical_profiles_together(self):
+        labels = np.array([1, 0, 1, 0])
+        profiles = np.array([1, 1, 2, 2])
+        predictions = {"local": np.array([1, 0, 1, 0], dtype=bool),
+                       "shared": np.ones(4, dtype=bool)}
+        bounds = paired_intervals(labels, profiles, predictions, repeats=100)
+        np.testing.assert_array_equal(bounds["local"], [0, 0])
+        np.testing.assert_allclose(bounds["shared"], [-100 / 3, -100 / 3])
+
     def test_validation_curve_includes_ties(self):
         labels = np.array([0, 1, 0, 1, 0, 1])
         scores = np.array([0.00, 0.10, 0.35, 0.50, 0.80, 1.00])
@@ -45,6 +55,20 @@ class PilotTests(unittest.TestCase):
         for replies in (good[:2], good[:2] + good[:1], good[:2] + [reply(BANKS[2], "initial")]):
             with self.assertRaises(RuntimeError):
                 check_replies(replies, BANKS, 2, "round1", counts)
+        with self.assertRaisesRegex(RuntimeError, "training count"):
+            check_replies(good, BANKS, 2, "round1", dict.fromkeys(BANKS, 3))
+
+    def test_cyclic_passes_the_complete_ensemble(self):
+        train = toy_data()
+        recipe = dict(seed=42, eta=0.07, min_child_weight=1, depth=3, l2=2, trees_per_turn=5)
+        shared = ArrayRecord([np.empty(0, np.uint8)])
+        previous = []
+        for step, bank in enumerate(BANKS * 2, 1):
+            shared = continue_cycle(bank, train, shared, recipe, step)
+            trees = decode(shared).get_dump()
+            self.assertEqual(len(trees), step * 5)
+            self.assertEqual(trees[:len(previous)], previous)
+            previous = trees
 
     def test_bagging_adds_only_three_new_trees(self):
         train = toy_data()

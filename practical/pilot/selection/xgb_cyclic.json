@@ -1,0 +1,11 @@
+{
+  "method": "cyclic",
+  "depth": 5,
+  "eta": 0.09,
+  "min_child_weight": 5,
+  "l2": 2,
+  "trees_per_turn": 5,
+  "budget": 90,
+  "threshold": 0.36,
+  "seed": 42
+}

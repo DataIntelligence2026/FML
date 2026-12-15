@@ -10,7 +10,7 @@ os.environ.setdefault("FLWR_TELEMETRY_ENABLED", "0")
 os.environ.setdefault("RAY_USAGE_STATS_ENABLED", "0")
 
 import pandas as pd
-from flwr.app import ArrayRecord, ConfigRecord, Context, Message, MetricRecord, RecordDict
+from flwr.app import ArrayRecord, ConfigRecord, Context, Message, MessageType, MetricRecord, RecordDict
 from flwr.clientapp import ClientApp
 from flwr.serverapp import Grid, ServerApp
 from flwr.serverapp.strategy import FedAvg
@@ -44,13 +44,18 @@ def network_update(bank: str, incoming: ArrayRecord, recipe: dict, step: int):
 def bank_app() -> ClientApp:
     app = ClientApp()
 
+    @app.query()
+    def identify(message: Message, context: Context) -> Message:
+        index = int(context.node_config["partition-id"])
+        return Message(RecordDict({"identity": ConfigRecord({"index": index})}), reply_to=message)
+
     @app.train()
     def train(message: Message, context: Context) -> Message:
         bank = BANKS[int(context.node_config["partition-id"])]
         config = message.content["config"]
         recipe = json.loads(config["recipe"])
         step = config["server-round"]
-        if recipe.get("method") == "bagging":
+        if recipe.get("method") in ("bagging", "cyclic"):
             from .tree_updates import bank_update
             update, loaded, count = bank_update(bank, message.content["arrays"], recipe, step)
         else:
@@ -74,7 +79,7 @@ def check_replies(replies: list[Message], expected: tuple, step: int, sent: str,
         if bank not in expected or bank in received or audit["step"] != step:
             raise RuntimeError(f"Unexpected reply from {bank} at step {step}")
         if audit["loaded"] != sent:
-            raise RuntimeError(f"{bank} loaded different weights at step {step}")
+            raise RuntimeError(f"{bank} received the wrong model at step {step}")
         if reply.content["metrics"]["num-examples"] != counts[bank]:
             raise RuntimeError(f"Incorrect training count for {bank}")
         received[bank] = reply
@@ -92,11 +97,28 @@ def start_network(recipe: dict):
     return strategy, ArrayRecord(numpy_ndarrays=get_parameters(initial))
 
 
+def bank_order(grid: Grid) -> dict[int, int]:
+    """Flower node IDs change on startup. Map them to A, B and C for cyclic training."""
+    requests = [Message(RecordDict(), dst_node_id=node, message_type=MessageType.QUERY)
+                for node in grid.get_node_ids()]
+    order = {}
+    for reply in grid.send_and_receive(requests, timeout=120):
+        if reply.has_error():
+            raise RuntimeError(reply.error.reason)
+        order[reply.metadata.src_node_id] = reply.content["identity"]["index"] + 1
+    if sorted(order.values()) != [1, 2, 3]:
+        raise RuntimeError("Could not identify all three Flower clients.")
+    return order
+
+
 def run_rounds(grid: Grid, recipe: dict, on_checkpoint=None):
     """The strategy chooses clients and combines updates. Keep the handoff visible."""
-    if recipe.get("method") == "bagging":
+    cyclic = recipe.get("method") == "cyclic"
+    if recipe.get("method") in ("bagging", "cyclic"):
         from .tree_updates import start_trees
         strategy, shared = start_trees(recipe)
+        if cyclic:
+            strategy.registered_nodes = bank_order(grid)
     else:
         strategy, shared = start_network(recipe)
     counts = {bank: sizes["train"] for bank, sizes in load_manifest()["rows"].items()}
@@ -106,7 +128,8 @@ def run_rounds(grid: Grid, recipe: dict, on_checkpoint=None):
         config = ConfigRecord({"recipe": json.dumps(recipe)})
         requests = strategy.configure_train(step, shared, config, grid)
         replies = list(grid.send_and_receive(requests, timeout=300))
-        replies = check_replies(replies, BANKS, step, sent, counts)
+        expected = (BANKS[(step - 1) % len(BANKS)],) if cyclic else BANKS
+        replies = check_replies(replies, expected, step, sent, counts)
         shared, _ = strategy.aggregate_train(step, replies)
         after = fingerprint(shared)
         if sent == after:
@@ -129,6 +152,7 @@ def simulate(recipes: list[dict], on_checkpoint=None) -> list:
     @server.main()
     def main(grid: Grid, context: Context) -> None:
         for recipe in recipes:
+            print("Starting", recipe.get("method", "FedAvg"), flush=True)
             arrays, rounds = run_rounds(grid, recipe, on_checkpoint)
             if on_checkpoint:
                 print("Validation run complete", recipe, flush=True)

@@ -9,7 +9,8 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import confusion_matrix, f1_score
 
-from practical.bank_data import ARTIFACT_DIR, FEATURE_NAMES
+from practical.bank_data import ARTIFACT_DIR, FEATURE_NAMES, load_test_meta, labels as income_labels
+from .uncertainty import paired_intervals
 from .validation import BANKS, RECORDS, read_split, selected
 
 
@@ -57,6 +58,7 @@ def evaluate(family: str, models: dict, histories: dict):
     folder.mkdir(parents=True)
     metadata = {
         "date": started.isoformat(), "feature_names": FEATURE_NAMES, "models": {},
+        "bootstrap": {"seed": 42, "draws": 1000, "unit": "test profile within bank"},
         "packages": {key: version(key) for key in ("flwr", "ray", "xgboost", "torch", "numpy", "scikit-learn")},
     }
     restored = {}
@@ -81,13 +83,23 @@ def evaluate(family: str, models: dict, histories: dict):
     rows = []
     for bank in BANKS:
         features, labels = read_split(bank, "test")
+        metadata_rows = load_test_meta(bank)
+        np.testing.assert_array_equal(income_labels(metadata_rows), labels)
+        predictions = {}
+        bank_rows = []
         for owner, model in restored.items():
             if owner in BANKS and owner != bank:
                 continue
             method = "local" if owner == bank else owner
             threshold = metadata["models"][owner]["threshold"]
-            metrics = score(labels, probabilities(model, features), threshold)
-            rows.append({"bank": bank, "method": method, **metrics})
+            scores = probabilities(model, features)
+            predictions[method] = scores >= threshold
+            metrics = score(labels, scores, threshold)
+            bank_rows.append({"bank": bank, "method": method, **metrics})
+        intervals = paired_intervals(labels, metadata_rows.profile_hash, predictions)
+        for row in bank_rows:
+            row["lower_pp"], row["upper_pp"] = intervals[row["method"]]
+            rows.append(row)
     results = pd.DataFrame(rows)
     local_f1 = results.loc[results.method == "local"].set_index("bank").f1
     results["change_pp"] = 100 * (results.f1 - results.bank.map(local_f1))
