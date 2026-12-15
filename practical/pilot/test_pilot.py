@@ -1,0 +1,65 @@
+"""Fast checks with small synthetic data. No bank files or Ray processes required."""
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+from flwr.app import ArrayRecord
+from flwr.serverapp.strategy.strategy_utils import aggregate_bagging
+from sklearn.metrics import f1_score
+
+from .boosting import matrix
+from .federation import check_replies
+from .tree_updates import decode, grow_trees
+from .validation import BANKS, THRESHOLDS, training_rows, validation_curve
+
+
+class PilotTests(unittest.TestCase):
+    def test_validation_curve_includes_ties(self):
+        labels = np.array([0, 1, 0, 1, 0, 1])
+        scores = np.array([0.00, 0.10, 0.35, 0.50, 0.80, 1.00])
+        expected = [f1_score(labels, scores >= threshold) for threshold in THRESHOLDS]
+        np.testing.assert_allclose(validation_curve(labels, scores), expected)
+
+    @patch("practical.pilot.validation.read_split")
+    def test_local_training_reads_only_its_bank(self, read):
+        for bank in BANKS:
+            read.reset_mock()
+            training_rows(bank)
+            read.assert_called_once_with(bank, "train")
+        with self.assertRaises(ValueError):
+            training_rows("federated")
+
+    def test_handoff_requires_each_bank_once(self):
+        counts = dict(zip(BANKS, [7, 11, 13]))
+
+        def reply(bank, loaded="round1"):
+            return SimpleNamespace(
+                has_error=lambda: False,
+                content={"audit": {"bank": bank, "loaded": loaded, "step": 2},
+                         "metrics": {"num-examples": counts[bank]}},
+            )
+
+        good = [reply(bank) for bank in BANKS]
+        self.assertEqual(check_replies(good[::-1], BANKS, 2, "round1", counts), good)
+        for replies in (good[:2], good[:2] + good[:1], good[:2] + [reply(BANKS[2], "initial")]):
+            with self.assertRaises(RuntimeError):
+                check_replies(replies, BANKS, 2, "round1", counts)
+
+    def test_bagging_adds_only_three_new_trees(self):
+        train = toy_data()
+        recipe = dict(seed=42, eta=0.07, min_child_weight=1, depth=3, l2=2)
+        shared = ArrayRecord([np.empty(0, np.uint8)])
+        for step in (1, 2):
+            combined = shared["0"].numpy().tobytes()
+            for bank in BANKS:
+                update = grow_trees(bank, train, shared, recipe, step)
+                self.assertEqual(decode(update).num_boosted_rounds(), 1)
+                combined = aggregate_bagging(combined, update["0"].numpy().tobytes())
+            shared = ArrayRecord([np.frombuffer(combined, dtype=np.uint8)])
+            self.assertEqual(decode(shared).num_boosted_rounds(), step * 3)
+
+
+def toy_data():
+    features = np.random.default_rng(42).standard_normal((300, 6))
+    return matrix(features, (features[:, 0] > 0).astype(int))

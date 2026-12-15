@@ -50,7 +50,11 @@ def bank_app() -> ClientApp:
         config = message.content["config"]
         recipe = json.loads(config["recipe"])
         step = config["server-round"]
-        update, loaded, count = network_update(bank, message.content["arrays"], recipe, step)
+        if recipe.get("method") == "bagging":
+            from .tree_updates import bank_update
+            update, loaded, count = bank_update(bank, message.content["arrays"], recipe, step)
+        else:
+            update, loaded, count = network_update(bank, message.content["arrays"], recipe, step)
         return Message(RecordDict({
             "arrays": update,
             "metrics": MetricRecord({"num-examples": count}),
@@ -79,14 +83,22 @@ def check_replies(replies: list[Message], expected: tuple, step: int, sent: str,
     return [received[bank] for bank in expected]
 
 
-def run_rounds(grid: Grid, recipe: dict, on_checkpoint=None):
-    """The strategy chooses clients and combines updates. Keep the handoff visible."""
+def start_network(recipe: dict):
     from theoretical.federated_model import get_parameters
     from .networks import new_network
 
     strategy = FedAvg(min_train_nodes=3, min_available_nodes=3, weighted_by_key="num-examples")
     initial = new_network(recipe, recipe["seed"])
-    shared = ArrayRecord(numpy_ndarrays=get_parameters(initial))
+    return strategy, ArrayRecord(numpy_ndarrays=get_parameters(initial))
+
+
+def run_rounds(grid: Grid, recipe: dict, on_checkpoint=None):
+    """The strategy chooses clients and combines updates. Keep the handoff visible."""
+    if recipe.get("method") == "bagging":
+        from .tree_updates import start_trees
+        strategy, shared = start_trees(recipe)
+    else:
+        strategy, shared = start_network(recipe)
     counts = {bank: sizes["train"] for bank, sizes in load_manifest()["rows"].items()}
     history = []
     for step in range(1, recipe["budget"] + 1):
@@ -104,7 +116,7 @@ def run_rounds(grid: Grid, recipe: dict, on_checkpoint=None):
                             "training_rows": reply.content["metrics"]["num-examples"]})
         if on_checkpoint:
             on_checkpoint(recipe, step, shared)
-        else:
+        elif step == 1 or step % 5 == 0 or step == recipe["budget"]:
             print(f"Step {step}/{recipe['budget']} | {sent[:12]} -> {after[:12]}", flush=True)
     return shared, pd.DataFrame(history)
 

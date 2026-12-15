@@ -53,7 +53,7 @@ from practical.pilot.validation import BANKS, selected, selection_table
 from practical.pilot.boosting import fit_booster
 
 central_recipe = selected("xgb_central")
-display(selection_table(["xgb_central"]))
+display(selection_table(["xgb_central"]).rename(columns={"budget": "trees"}))
 print(central_recipe)
 
 # %%
@@ -77,4 +77,60 @@ for bank in BANKS:
     local[bank] = fit_booster(bank, recipe)
     print(bank, "| depth", recipe["depth"], "| trees", local[bank].num_boosted_rounds())
 
-display(selection_table(names))
+display(selection_table(names).rename(columns={"budget": "trees"}))
+
+# %% [markdown]
+# ## 3. Combine updates with Flower bagging
+#
+# Notebook 05 scores fixed local ensembles. Here each bank starts a round with the same shared booster.
+# It builds **one new tree** on its own training rows and sends only that tree to Flower.
+# The server appends all three trees. Every bank uses that combined model in the next round.
+# A round adds three trees, irrespective of how many customers a bank has.
+#
+# The [validation search](../pilot/tune_updates.py) checks budgets locally with the same tree updates.
+# The selected run below uses [Flower and Ray](../pilot/federation.py) on this computer.
+# The server checks the incoming model fingerprint and the training count for every reply.
+
+# %%
+from practical.pilot.tree_updates import federated_booster
+
+bagging_recipe = selected("xgb_bagging")
+display(selection_table(["xgb_bagging"]).rename(columns={"budget": "rounds"}))
+bagging, bagging_rounds = federated_booster(bagging_recipe)
+print("Trees in the shared model:", bagging.num_boosted_rounds())
+
+# %%
+first_output = bagging_rounds.loc[bagging_rounds.step == 1, "server_after"].iloc[0]
+next_inputs = bagging_rounds.loc[bagging_rounds.step == 2].set_index("bank").loaded
+assert set(next_inputs.index) == set(BANKS) and next_inputs.eq(first_output).all()
+print("Round 1 output:", first_output[:12])
+display(next_inputs.str[:12].rename("Round 2 input").to_frame())
+
+# %% [markdown]
+# ## 4. Compare the selected models on test rows
+#
+# Each bank tests the models on the same customers. F1 combines precision and recall.
+# A positive change means that the shared model achieved a higher F1 than the bank's own model.
+# The change is in percentage points. Check the false alarms (FP) and missed cases (FN) as well.
+#
+# The code reloads every checkpoint and checks its predictions and validation score before the test.
+# The last table also shows F1 at a common threshold of 0.50. This helps identify the effect of threshold selection.
+
+# %%
+from practical.pilot.report import evaluate
+
+models = {"central": central, **local, "bagging": bagging}
+results, folder = evaluate("xgb", models, {"bagging": bagging_rounds})
+display(results.pivot(index="bank", columns="method", values="f1").round(4))
+
+# %%
+changes = results[results.method.isin(["bagging"])]
+display(changes.pivot(index="bank", columns="method", values="change_pp").round(2))
+display(results.set_index(["bank", "method"])[
+    ["test_rows", "threshold", "precision", "recall", "tp", "fp", "fn", "f1_at_0.5"]
+].round(4))
+
+# %% [markdown]
+# The comparison uses one final seed. The validation scores cover three seeds on the same splits.
+# Model sizes and training budgets differ. The comparison measures the selected systems as a whole.
+# It cannot isolate the effect of collaboration. A local simulation cannot prove privacy in production.
