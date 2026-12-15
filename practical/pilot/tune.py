@@ -83,6 +83,41 @@ def tune_federated_network() -> None:
     record_selection("nn_federated", trials, FEDERATED_NETS)
 
 
+TREE_CANDIDATES = [
+    dict(depth=4, eta=0.12, min_child_weight=5, l2=2),
+    dict(depth=6, eta=0.09, min_child_weight=10, l2=4),
+    dict(depth=8, eta=0.06, min_child_weight=15, l2=6),
+]
+
+
+def tune_trees(owner: str) -> None:
+    import xgboost as xgb
+    from .boosting import matrix, parameters
+    from .validation import training_rows
+
+    train = matrix(*training_rows(owner))
+    banks = BANKS if owner == "central" else (owner,)
+    validation = [matrix(*read_split(bank, "validation")) for bank in banks]
+    trials = defaultdict(dict)
+
+    def test_sizes(index: int, budgets: tuple[int, ...]) -> None:
+        recipe = TREE_CANDIDATES[index]
+        for seed in SEEDS:
+            model = xgb.train(parameters(recipe, seed), train, num_boost_round=max(budgets))
+            for trees in budgets:
+                curves = [validation_curve(data.get_label(), model.predict(data, iteration_range=(0, trees)))
+                          for data in validation]
+                trials[index, trees][seed] = np.mean(curves, axis=0)
+            print(owner, index, seed, "done", flush=True)
+
+    for index in range(len(TREE_CANDIDATES)):
+        test_sizes(index, (60, 120, 210, 300, 450))
+    best_index, size = max(trials, key=lambda key: np.mean(list(trials[key].values()), axis=0).max())
+    if size == 450:
+        test_sizes(best_index, (600, 750))
+    record_selection("xgb_" + owner.replace(" ", ""), trials, TREE_CANDIDATES)
+
+
 def main(stage: str) -> None:
     if stage == "nn_central":
         tune_network("central", CENTRAL_NETS)
@@ -91,6 +126,8 @@ def main(stage: str) -> None:
             tune_network(bank, LOCAL_NETS)
     elif stage == "nn_federated":
         tune_federated_network()
+    elif stage == "xgb_central":
+        tune_trees("central")
     else:
         raise ValueError(f"Unknown search stage: {stage}")
 
