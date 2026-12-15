@@ -53,6 +53,29 @@ def tree_update(bank: str, incoming: ArrayRecord, recipe: dict, step: int):
     return update, loaded, train.num_row()
 
 
+def svm_arrays(model) -> ArrayRecord:
+    return ArrayRecord(numpy_ndarrays=[model.weights, model.intercept])
+
+
+def svm_from_arrays(arrays: ArrayRecord, recipe: dict):
+    from .svm import LinearSVM
+
+    weights, intercept = arrays.to_numpy_ndarrays()
+    return LinearSVM(weights, intercept, recipe["use_bands"])
+
+
+def svm_update(bank: str, incoming: ArrayRecord, recipe: dict, step: int):
+    from .svm import design_matrix, train_svm
+
+    start = svm_from_arrays(incoming, recipe)
+    loaded = fingerprint(svm_arrays(start))
+    features, labels = training_rows(bank)
+    matrix = design_matrix(features, start.use_bands)
+    seed = recipe["seed"] + 10 * step + BANKS.index(bank)
+    updated = train_svm(matrix, labels, start, recipe, epochs=recipe["local_epochs"], seed=seed)
+    return svm_arrays(updated), loaded, len(labels)
+
+
 def bank_app() -> ClientApp:
     app = ClientApp()
 
@@ -69,6 +92,8 @@ def bank_app() -> ClientApp:
         step = config["server-round"]
         if recipe.get("method") in ("bagging", "cyclic"):
             update, loaded, count = tree_update(bank, message.content["arrays"], recipe, step)
+        elif recipe.get("method") == "svm":
+            update, loaded, count = svm_update(bank, message.content["arrays"], recipe, step)
         else:
             update, loaded, count = network_update(bank, message.content["arrays"], recipe, step)
         return Message(RecordDict({
@@ -99,13 +124,18 @@ def check_replies(replies: list[Message], expected: tuple, step: int, sent: str,
     return [received[bank] for bank in expected]
 
 
-def start_network(recipe: dict):
-    from theoretical.federated_model import get_parameters
-    from .networks import new_network
-
+def start_fedavg(recipe: dict):
     strategy = FedAvg(
         min_train_nodes=len(BANKS), min_available_nodes=len(BANKS), weighted_by_key="num-examples"
     )
+    if recipe.get("method") == "svm":
+        from .svm import initial_model
+
+        return strategy, svm_arrays(initial_model(recipe["use_bands"]))
+
+    from theoretical.federated_model import get_parameters
+    from .networks import new_network
+
     initial = new_network(recipe, recipe["seed"])
     return strategy, ArrayRecord(numpy_ndarrays=get_parameters(initial))
 
@@ -133,7 +163,7 @@ def run_rounds(grid: Grid, recipe: dict, on_checkpoint=None):
         if cyclic:
             strategy.registered_nodes = bank_order(grid)
     else:
-        strategy, shared = start_network(recipe)
+        strategy, shared = start_fedavg(recipe)
     counts = {bank: sizes["train"] for bank, sizes in load_manifest()["rows"].items()}
     history = []
     for step in range(1, recipe["budget"] + 1):
@@ -213,6 +243,11 @@ def federated_network(recipe: dict):
     model = new_network(recipe, recipe["seed"])
     set_parameters(model, arrays.to_numpy_ndarrays())
     return model.eval(), rounds
+
+
+def federated_svm(recipe: dict):
+    (arrays, rounds), = simulate([recipe])
+    return svm_from_arrays(arrays, recipe), rounds
 
 
 def federated_boosters(recipes: list[dict]):

@@ -1,0 +1,9 @@
+{
+  "loss": "squared_hinge",
+  "alpha": 1e-05,
+  "learning_rate": 0.01,
+  "use_bands": true,
+  "budget": 12,
+  "threshold": -0.18,
+  "seed": 42
+}

@@ -1,0 +1,11 @@
+{
+  "loss": "squared_hinge",
+  "alpha": 1e-05,
+  "learning_rate": 0.01,
+  "use_bands": true,
+  "method": "svm",
+  "local_epochs": 2,
+  "budget": 12,
+  "threshold": -0.28,
+  "seed": 42
+}

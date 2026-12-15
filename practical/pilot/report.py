@@ -18,6 +18,12 @@ from .validation import BANKS, RECORDS, read_split, selected
 
 def save_and_reload(model, family: str, recipe: dict, path: Path):
     """Load the checkpoint into a new model so the report uses the saved weights."""
+    if family == "svm":
+        from .svm import LinearSVM
+
+        model.save(path)
+        return LinearSVM.load(path)
+
     if family == "nn":
         import torch
         from .networks import new_network
@@ -37,10 +43,10 @@ def save_and_reload(model, family: str, recipe: dict, path: Path):
     return restored
 
 
-def verify_models(family: str, models: dict, folder: Path, probabilities) -> tuple[dict, dict]:
+def verify_models(family: str, models: dict, folder: Path, predict_scores) -> tuple[dict, dict]:
     """Check that saved predictions match the fit and F1 matches the selected seed."""
     validation = {bank: read_split(bank, "validation") for bank in BANKS}
-    suffix = ".pt" if family == "nn" else ".ubj"
+    suffix = {"nn": ".pt", "xgb": ".ubj", "svm": ".npz"}[family]
     restored = {}
     settings = {}
     for owner, model in models.items():
@@ -53,8 +59,8 @@ def verify_models(family: str, models: dict, folder: Path, probabilities) -> tup
         scores = []
         for bank in banks:
             features, labels = validation[bank]
-            before = probabilities(model, features)
-            after = probabilities(loaded, features)
+            before = predict_scores(model, features)
+            after = predict_scores(loaded, features)
             np.testing.assert_array_equal(before, after, err_msg=f"{name} on {bank}")
             scores.append(f1_score(labels, after >= recipe["threshold"]))
 
@@ -67,7 +73,7 @@ def verify_models(family: str, models: dict, folder: Path, probabilities) -> tup
     return restored, settings
 
 
-def score(labels, positive, probabilities) -> dict:
+def score(labels, positive, scores, default_threshold: float = 0.5) -> dict:
     tn, fp, fn, tp = confusion_matrix(labels, positive, labels=[0, 1]).ravel()
     return {
         "f1": f1_score(labels, positive),
@@ -77,11 +83,11 @@ def score(labels, positive, probabilities) -> dict:
         "fp": fp,
         "fn": fn,
         "tn": tn,
-        "f1_at_0.5": f1_score(labels, probabilities >= 0.5),
+        f"f1_at_{default_threshold}": f1_score(labels, scores >= default_threshold),
     }
 
 
-def evaluate_bank(bank: str, models: dict, settings: dict, probabilities) -> list[dict]:
+def evaluate_bank(bank: str, models: dict, settings: dict, predict_scores, default_threshold: float) -> list[dict]:
     """Compare the local model and all common models on the same test profiles."""
     features, labels = read_split(bank, "test")
     metadata = load_test_meta(bank)
@@ -94,7 +100,7 @@ def evaluate_bank(bank: str, models: dict, settings: dict, probabilities) -> lis
             continue
         method = "local" if owner == bank else owner
         threshold = settings[owner]["threshold"]
-        scores = probabilities(model, features)
+        scores = predict_scores(model, features)
         if not np.isfinite(scores).all():
             raise ValueError(f"{bank} has non-finite scores for {method}.")
         predictions[method] = scores >= threshold
@@ -103,7 +109,7 @@ def evaluate_bank(bank: str, models: dict, settings: dict, probabilities) -> lis
             "method": method,
             "test_rows": len(labels),
             "threshold": threshold,
-            **score(labels, predictions[method], scores),
+            **score(labels, predictions[method], scores, default_threshold),
         })
 
     intervals = paired_intervals(labels, metadata.profile_hash, predictions)
@@ -117,12 +123,16 @@ def evaluate_bank(bank: str, models: dict, settings: dict, probabilities) -> lis
 def evaluate(family: str, models: dict, histories: dict) -> tuple[pd.DataFrame, Path]:
     """Publish a dated run only after all checkpoints and scores are complete."""
     if family == "nn":
-        from .networks import probabilities
+        from .networks import probabilities as predict_scores
     elif family == "xgb":
-        from .boosting import probabilities
+        from .boosting import probabilities as predict_scores
+    elif family == "svm":
+        from .svm import decision_scores as predict_scores
     else:
         raise ValueError(f"Unknown model family: {family}")
 
+    # SVM scores are signed margins. The other models return probabilities.
+    default_threshold = 0.0 if family == "svm" else 0.5
     started = datetime.now().astimezone()
     parent = ARTIFACT_DIR / "pilot" / family
     parent.mkdir(parents=True, exist_ok=True)
@@ -131,10 +141,10 @@ def evaluate(family: str, models: dict, histories: dict) -> tuple[pd.DataFrame, 
     with TemporaryDirectory(dir=parent) as temporary:
         run = Path(temporary) / "run"
         run.mkdir()
-        restored, settings = verify_models(family, models, run, probabilities)
+        restored, settings = verify_models(family, models, run, predict_scores)
         rows = []
         for bank in BANKS:
-            rows.extend(evaluate_bank(bank, restored, settings, probabilities))
+            rows.extend(evaluate_bank(bank, restored, settings, predict_scores, default_threshold))
         results = pd.DataFrame(rows)
 
         packages = ("flwr", "ray", "xgboost", "torch", "numpy", "scikit-learn")
@@ -145,6 +155,15 @@ def evaluate(family: str, models: dict, histories: dict) -> tuple[pd.DataFrame, 
             "bootstrap": {"seed": 42, "draws": 1000, "unit": "test profile within bank"},
             "packages": {key: version(key) for key in packages},
         }
+        if family == "svm":
+            from practical.bank_data import NUMERIC
+            from .svm import BANDS
+
+            metadata["score_type"] = "signed margin"
+            metadata["optional_bands"] = {
+                name: {"width": width, "last_band_start": limit}
+                for name, (width, limit) in zip(NUMERIC, BANDS, strict=True)
+            }
         for name, history in histories.items():
             history.to_csv(run / f"{name}_rounds.csv", index=False)
         results.to_csv(run / "comparison.csv", index=False)

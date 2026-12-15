@@ -43,23 +43,25 @@ def training_rows(owner: str):
     return sparse.vstack(features, format="csr"), np.concatenate(labels)
 
 
-def validation_curve(labels: np.ndarray, probabilities: np.ndarray) -> np.ndarray:
+def validation_curve(
+    labels: np.ndarray, scores: np.ndarray, thresholds: np.ndarray = THRESHOLDS
+) -> np.ndarray:
     """One F1 per threshold. A prediction at the threshold is positive."""
-    if not np.isfinite(probabilities).all() or probabilities.shape != labels.shape:
+    if not np.isfinite(scores).all() or scores.shape != labels.shape:
         raise ValueError("Check validation predictions.")
     actual = labels.astype(bool, copy=False)
     actual_count = np.count_nonzero(actual)
     curve = []
-    for threshold in THRESHOLDS:
+    for threshold in thresholds:
         # Use the same scalar type as the threshold loaded from JSON for the final model.
-        predicted = probabilities >= float(threshold)
+        predicted = scores >= float(threshold)
         true_positives = np.count_nonzero(predicted & actual)
         predicted_count = np.count_nonzero(predicted)
         curve.append(2 * true_positives / (actual_count + predicted_count))
     return np.array(curve)
 
 
-def rank_trials(trials: dict) -> pd.DataFrame:
+def rank_trials(trials: dict, thresholds: np.ndarray = THRESHOLDS) -> pd.DataFrame:
     """Average over seeds first. A shared model uses one threshold across banks."""
     rows = []
     for (index, budget), runs in trials.items():
@@ -69,7 +71,7 @@ def rank_trials(trials: dict) -> pd.DataFrame:
         best = curves.mean(axis=0).argmax()
         scores = curves[:, best]
         rows.append({
-            "candidate": index, "budget": budget, "threshold": THRESHOLDS[best],
+            "candidate": index, "budget": budget, "threshold": thresholds[best],
             "validation_f1": scores.mean(), "seed_sd": scores.std(ddof=1),
             **{f"seed_{seed}": score for seed, score in zip(SEEDS, scores)},
         })
@@ -77,8 +79,10 @@ def rank_trials(trials: dict) -> pd.DataFrame:
     return pd.DataFrame(rows).sort_values(["validation_f1", "budget"], ascending=[False, True])
 
 
-def record_selection(name: str, trials: dict, configurations: list[dict]) -> dict:
-    table = rank_trials(trials)
+def record_selection(
+    name: str, trials: dict, configurations: list[dict], thresholds: np.ndarray = THRESHOLDS
+) -> dict:
+    table = rank_trials(trials, thresholds)
     winner = table.iloc[0]
     recipe = dict(
         configurations[int(winner.candidate)],
