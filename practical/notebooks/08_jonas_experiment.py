@@ -64,3 +64,24 @@ print(central_recipe)
 # %%
 central = fit_network("central", central_recipe)
 print(central)
+
+# %% [markdown]
+# ## 2. Give each bank its own small network
+#
+# Only the bank's own training rows update its model. Only its validation rows set the threshold.
+# A threshold of 0.37 means that the model predicts the positive class at a probability of 37% or higher.
+# We checked 24 and 32 epochs when a bank reached the first limit of 16.
+#
+# Banks A and C selected 24 epochs. Bank B selected 12. Extra training did not improve every model.
+
+# %%
+local = {}
+names = []
+for bank in BANKS:
+    name = "nn_" + bank.replace(" ", "")
+    names.append(name)
+    recipe = selected(name)
+    print(bank, recipe["hidden"], "hidden units |", recipe["budget"], "epochs", flush=True)
+    local[bank] = fit_network(bank, recipe)
+
+display(selection_table(names))

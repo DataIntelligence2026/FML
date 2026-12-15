@@ -46,9 +46,19 @@ def tune_network(owner: str, candidates: list[dict]) -> None:
     record_selection("nn_" + owner.replace(" ", ""), trials, candidates)
 
 
+LOCAL_NETS = [
+    dict(hidden=[32, 16], dropout=0.10, lr=0.003, batch=1024),
+    dict(hidden=[48, 24], dropout=0.15, lr=0.002, batch=1024),
+    dict(hidden=[48, 16], dropout=0.05, lr=0.002, batch=512),
+]
+
+
 def main(stage: str) -> None:
     if stage == "nn_central":
         tune_network("central", CENTRAL_NETS)
+    elif stage == "nn_local":
+        for bank in BANKS:
+            tune_network(bank, LOCAL_NETS)
     else:
         raise ValueError(f"Unknown search stage: {stage}")
 
