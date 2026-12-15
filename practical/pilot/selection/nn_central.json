@@ -1,0 +1,12 @@
+{
+  "hidden": [
+    128,
+    64
+  ],
+  "dropout": 0.2,
+  "lr": 0.002,
+  "batch": 2048,
+  "budget": 32,
+  "threshold": 0.35,
+  "seed": 42
+}
