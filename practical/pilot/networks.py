@@ -20,14 +20,21 @@ def training_tensors(owner: str) -> tuple[torch.Tensor, torch.Tensor]:
     return torch.from_numpy(features.toarray()), torch.from_numpy(labels.astype(np.float32))
 
 
-def learn(model: BinaryMLP, data: tuple, recipe: dict, epochs: int, seed: int):
-    """Yield the model after each epoch so validation can compare training budgets."""
+def train_epochs(
+    model: BinaryMLP,
+    data: tuple[torch.Tensor, torch.Tensor],
+    recipe: dict,
+    epochs: int,
+    seed: int,
+    on_epoch=None,
+) -> None:
+    """Update the model in place. Keep the same optimizer for all epochs in this call."""
     features, labels = data
     torch.manual_seed(seed)
     shuffle = torch.Generator().manual_seed(seed)
     optimizer = torch.optim.AdamW(model.parameters(), lr=recipe["lr"], weight_decay=0.01)
     loss_function = nn.BCEWithLogitsLoss()
-    for _ in range(epochs):
+    for epoch in range(1, epochs + 1):
         model.train()
         order = torch.randperm(len(labels), generator=shuffle)
         for indices in order.split(recipe["batch"]):
@@ -36,7 +43,8 @@ def learn(model: BinaryMLP, data: tuple, recipe: dict, epochs: int, seed: int):
             loss = loss_function(logits, labels[indices])
             loss.backward()
             optimizer.step()
-        yield model
+        if on_epoch is not None:
+            on_epoch(epoch, model)
 
 
 @torch.inference_mode()
@@ -48,6 +56,5 @@ def probabilities(model: BinaryMLP, features) -> np.ndarray:
 
 def fit_network(owner: str, recipe: dict) -> BinaryMLP:
     model = new_network(recipe, recipe["seed"])
-    for _ in learn(model, training_tensors(owner), recipe, recipe["budget"], recipe["seed"]):
-        pass
+    train_epochs(model, training_tensors(owner), recipe, epochs=recipe["budget"], seed=recipe["seed"])
     return model.eval()

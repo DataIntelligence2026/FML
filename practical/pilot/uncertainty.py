@@ -7,21 +7,27 @@ import pandas as pd
 
 def paired_intervals(labels, profiles, predictions: dict, repeats: int = 1000) -> dict:
     """Resample whole profiles. Every model sees the same sampled cases in each draw."""
-    _, groups = np.unique(profiles, return_inverse=True)
-    count = int(groups.max()) + 1
-    # F1 = sum(2 * true positives) / sum(actual positives + predicted positives).
-    # Store only these two counts per profile and method.
-    columns = []
+    unique_profiles, groups = np.unique(profiles, return_inverse=True)
+    count = len(unique_profiles)
+
+    # Each row represents a whole profile. Each column represents one model.
+    actual = np.bincount(groups, weights=labels)
+    true_positives = []
+    predicted_positives = []
     for positive in predictions.values():
-        columns.append(np.bincount(groups, weights=2 * labels * positive))
-        columns.append(np.bincount(groups, weights=labels + positive))
-    totals = np.column_stack(columns)
+        true_positives.append(np.bincount(groups, weights=labels * positive))
+        predicted_positives.append(np.bincount(groups, weights=positive))
+    numerator = 2 * np.column_stack(true_positives)
+    denominator = actual[:, None] + np.column_stack(predicted_positives)
+
     random = np.random.default_rng(42)
     scores = np.empty((repeats, len(predictions)))
     for index in range(repeats):
         sample = random.integers(0, count, size=count)
-        sums = totals[sample].sum(axis=0)
-        scores[index] = sums[::2] / np.maximum(1, sums[1::2])
+        top = numerator[sample].sum(axis=0)
+        bottom = denominator[sample].sum(axis=0)
+        scores[index] = top / np.maximum(1, bottom)
+
     local_index = list(predictions).index("local")
     changes = 100 * (scores - scores[:, [local_index]])
     bounds = np.quantile(changes, [0.025, 0.975], axis=0)

@@ -12,6 +12,7 @@ dependencies = [
     "pandas",
     "scikit-learn",
     "seaborn",
+    "threadpoolctl",
     "torch",
     "torchvision",
     "websockets",

@@ -42,8 +42,11 @@ os.environ.setdefault("RAY_USAGE_STATS_ENABLED", "0")
 
 # Support both the notebook folder and the project root.
 here = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
-root = next(folder for folder in (here, *here.parents, Path(sys.prefix).parent)
-            if (folder / "practical/bank_data.py").is_file())
+for root in (here, *here.parents, Path(sys.prefix).parent):
+    if (root / "practical/bank_data.py").is_file():
+        break
+else:
+    raise FileNotFoundError("Open the notebook in the FML repository with the FML kernel.")
 sys.path.insert(0, str(root))
 
 from practical.pilot.validation import BANKS, selected, selection_table
@@ -76,15 +79,15 @@ print(central)
 
 # %%
 local = {}
-names = []
+local_names = []
 for bank in BANKS:
     name = "nn_" + bank.replace(" ", "")
-    names.append(name)
+    local_names.append(name)
     recipe = selected(name)
     print(bank, recipe["hidden"], "hidden units |", recipe["budget"], "epochs", flush=True)
     local[bank] = fit_network(bank, recipe)
 
-display(selection_table(names).rename(columns={"budget": "epochs"}))
+display(selection_table(local_names).rename(columns={"budget": "epochs"}))
 
 # %% [markdown]
 # ## 3. Train one shared network with Flower
@@ -117,9 +120,12 @@ shared, rounds = federated_network(shared_recipe)
 # %%
 first_output = rounds.loc[rounds.step == 1, "server_after"].iloc[0]
 second_round = rounds.loc[rounds.step == 2].set_index("bank")
-assert set(second_round.index) == set(BANKS) and second_round.loaded.eq(first_output).all()
+assert set(second_round.index) == set(BANKS)
+assert second_round.loaded.eq(first_output).all()
 print("Round 1 output:", first_output[:12])
-display(second_round.assign(loaded=second_round.loaded.str[:12])[["training_rows", "loaded"]])
+handoff = second_round[["training_rows"]].copy()
+handoff["round_2_input"] = second_round["loaded"].str[:12]
+display(handoff)
 
 # %% [markdown]
 # ## 4. Compare the selected models on test rows
@@ -136,11 +142,8 @@ from practical.pilot.report import evaluate
 
 models = {"central": central, **local, "federated": shared}
 results, folder = evaluate("nn", models, {"federated": rounds})
-display(results.pivot(index="bank", columns="method", values="f1").round(4))
-
-# %%
-changes = results[results.method.isin(["federated"])]
-display(changes.pivot(index="bank", columns="method", values="change_pp").round(2))
+f1_by_bank = results.pivot(index="bank", columns="method", values="f1")
+display(f1_by_bank[["local", "central", "federated"]].round(4))
 
 # %% [markdown]
 # The dot shows the F1 difference for each bank. The line shows a 95% interval from 1,000 paired
@@ -152,15 +155,17 @@ display(changes.pivot(index="bank", columns="method", values="change_pp").round(
 from practical.pilot.uncertainty import plot_changes
 
 plot_changes(results, folder)
-display(changes.set_index(["bank", "method"])[["change_pp", "lower_pp", "upper_pp"]].round(3))
+changes = results[results["method"] == "federated"]
+intervals = changes.set_index(["bank", "method"])
+display(intervals[["change_pp", "lower_pp", "upper_pp"]].round(3))
 
 # %% [markdown]
 # A higher F1 can come with more false alarms. Compare FP and FN before recommending a model.
 
 # %%
-display(results.set_index(["bank", "method"])[
-    ["test_rows", "threshold", "precision", "recall", "tp", "fp", "fn", "f1_at_0.5"]
-].round(4))
+error_columns = ["test_rows", "threshold", "precision", "recall", "tp", "fp", "fn", "tn", "f1_at_0.5"]
+by_model = results.set_index(["bank", "method"])
+display(by_model[error_columns].round(4))
 
 # %% [markdown]
 # The comparison uses one final seed. The validation scores cover three seeds on the same splits.

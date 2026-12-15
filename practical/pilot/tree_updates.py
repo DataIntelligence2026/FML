@@ -6,8 +6,8 @@ import xgboost as xgb
 from flwr.app import ArrayRecord
 from flwr.serverapp.strategy import FedXgbBagging, FedXgbCyclic
 
-from .boosting import matrix, parameters
-from .validation import BANKS, training_rows
+from .boosting import XGB_THREADS, add_trees
+from .validation import BANKS
 
 
 def encode(model: xgb.Booster) -> ArrayRecord:
@@ -18,63 +18,43 @@ def encode(model: xgb.Booster) -> ArrayRecord:
 def decode(arrays: ArrayRecord) -> xgb.Booster:
     model = xgb.Booster()
     model.load_model(bytearray(arrays["0"].numpy().tobytes()))
-    model.set_param({"nthread": 3})
+    model.set_param({"nthread": XGB_THREADS})
     return model
 
 
 def start_trees(recipe: dict):
+    empty_model = ArrayRecord([np.empty(0, np.uint8)])
     if recipe["method"] == "cyclic":
-        return FedXgbCyclic(min_available_nodes=3), ArrayRecord([np.empty(0, np.uint8)])
-    if recipe["method"] != "bagging":
-        raise ValueError("Expected the bagging strategy.")
-    # The first client update starts from a fixed probability of 0.5.
-    return FedXgbBagging(min_train_nodes=3, min_available_nodes=3), ArrayRecord([np.empty(0, np.uint8)])
+        strategy = FedXgbCyclic(min_available_nodes=len(BANKS))
+    elif recipe["method"] == "bagging":
+        strategy = FedXgbBagging(min_train_nodes=len(BANKS), min_available_nodes=len(BANKS))
+    else:
+        raise ValueError(f"Unknown strategy: {recipe['method']}")
+    return strategy, empty_model
+
+
+def previous_model(incoming: ArrayRecord, expected_trees: int) -> xgb.Booster | None:
+    """Both strategies start empty and then continue the model from the server."""
+    model = decode(incoming) if incoming["0"].numpy().size else None
+    actual = model.num_boosted_rounds() if model is not None else 0
+    if actual != expected_trees:
+        raise RuntimeError(f"Expected {expected_trees} trees from the server, received {actual}.")
+    return model
 
 
 def grow_trees(bank: str, train: xgb.DMatrix, incoming: ArrayRecord, recipe: dict, step: int):
     """Continue the common booster. Only new trees go into a bagging reply."""
-    raw = incoming["0"].numpy().tobytes()
+    prior_count = (step - 1) * len(BANKS)
+    previous = previous_model(incoming, prior_count)
     seed = recipe["seed"] + 10 * step + BANKS.index(bank)
-    previous = decode(incoming) if raw else None
-    prior_count = previous.num_boosted_rounds() if previous is not None else 0
-    if prior_count != (step - 1) * len(BANKS):
-        raise RuntimeError(f"{bank} received the wrong number of trees at step {step}.")
-    updated = xgb.train(parameters(recipe, seed), train, num_boost_round=1, xgb_model=previous)
+    updated = add_trees(train, recipe, seed, count=1, previous=previous)
     return encode(updated[prior_count:])
 
 
 def continue_cycle(bank: str, train: xgb.DMatrix, incoming: ArrayRecord, recipe: dict, step: int):
     """Pass the whole extended booster on to the next bank."""
-    seed = recipe["seed"] + 10 * step + BANKS.index(bank)
-    previous = decode(incoming) if step > 1 else None
     size = recipe["trees_per_turn"]
-    if previous is not None and previous.num_boosted_rounds() != (step - 1) * size:
-        raise RuntimeError(f"Incorrect tree count before {bank} at step {step}.")
-    updated = xgb.train(parameters(recipe, seed), train, num_boost_round=size, xgb_model=previous)
+    previous = previous_model(incoming, (step - 1) * size)
+    seed = recipe["seed"] + 10 * step + BANKS.index(bank)
+    updated = add_trees(train, recipe, seed, count=size, previous=previous)
     return encode(updated)
-
-
-def bank_update(bank: str, incoming: ArrayRecord, recipe: dict, step: int):
-    from .federation import fingerprint
-
-    train = matrix(*training_rows(bank))
-    loaded = fingerprint(incoming)
-    if recipe["method"] == "cyclic":
-        update = continue_cycle(bank, train, incoming, recipe, step)
-    else:
-        update = grow_trees(bank, train, incoming, recipe, step)
-    return update, loaded, train.num_row()
-
-
-def federated_boosters(recipes: list[dict]):
-    """Share the simulation startup cost. The two models never share fitted trees."""
-    from .federation import simulate
-
-    runs = []
-    for recipe, (arrays, history) in zip(recipes, simulate(recipes), strict=True):
-        model = decode(arrays)
-        per_step = recipe["trees_per_turn"] if recipe["method"] == "cyclic" else len(BANKS)
-        if model.num_boosted_rounds() != recipe["budget"] * per_step:
-            raise RuntimeError("The aggregated model has an unexpected tree count.")
-        runs.append((model, history))
-    return runs

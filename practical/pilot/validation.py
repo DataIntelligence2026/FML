@@ -39,23 +39,27 @@ def training_rows(owner: str):
         return read_split(owner, "train")
     if owner != "central":
         raise ValueError("Only the central benchmark may pool training data.")
-    parts = [read_split(bank, "train") for bank in BANKS]
-    return sparse.vstack([part[0] for part in parts], format="csr"), np.concatenate([part[1] for part in parts])
+    features, labels = zip(*(read_split(bank, "train") for bank in BANKS))
+    return sparse.vstack(features, format="csr"), np.concatenate(labels)
 
 
 def validation_curve(labels: np.ndarray, probabilities: np.ndarray) -> np.ndarray:
     """One F1 per threshold. A prediction at the threshold is positive."""
     if not np.isfinite(probabilities).all() or probabilities.shape != labels.shape:
         raise ValueError("Check validation predictions.")
-    buckets = np.searchsorted(THRESHOLDS, probabilities, side="right")
-    total = np.bincount(buckets, minlength=len(THRESHOLDS) + 1)
-    positives = np.bincount(buckets, weights=labels, minlength=len(total))
-    predicted = total[::-1].cumsum()[::-1][1:]
-    true_positives = positives[::-1].cumsum()[::-1][1:]
-    return 2 * true_positives / (predicted + labels.sum())
+    actual = labels.astype(bool, copy=False)
+    actual_count = np.count_nonzero(actual)
+    curve = []
+    for threshold in THRESHOLDS:
+        # Use the same scalar type as the threshold loaded from JSON for the final model.
+        predicted = probabilities >= float(threshold)
+        true_positives = np.count_nonzero(predicted & actual)
+        predicted_count = np.count_nonzero(predicted)
+        curve.append(2 * true_positives / (actual_count + predicted_count))
+    return np.array(curve)
 
 
-def record_selection(name: str, trials: dict, configurations: list[dict]) -> dict:
+def rank_trials(trials: dict) -> pd.DataFrame:
     """Average over seeds first. A shared model uses one threshold across banks."""
     rows = []
     for (index, budget), runs in trials.items():
@@ -70,10 +74,18 @@ def record_selection(name: str, trials: dict, configurations: list[dict]) -> dic
             **{f"seed_{seed}": score for seed, score in zip(SEEDS, scores)},
         })
     # Prefer the shorter run if two configurations tie.
-    table = pd.DataFrame(rows).sort_values(["validation_f1", "budget"], ascending=[False, True])
+    return pd.DataFrame(rows).sort_values(["validation_f1", "budget"], ascending=[False, True])
+
+
+def record_selection(name: str, trials: dict, configurations: list[dict]) -> dict:
+    table = rank_trials(trials)
     winner = table.iloc[0]
-    recipe = dict(configurations[int(winner.candidate)], budget=int(winner.budget),
-                  threshold=float(winner.threshold), seed=FINAL_SEED)
+    recipe = dict(
+        configurations[int(winner.candidate)],
+        budget=int(winner.budget),
+        threshold=float(winner.threshold),
+        seed=FINAL_SEED,
+    )
     RECORDS.mkdir(exist_ok=True)
     table.to_csv(RECORDS / f"{name}.csv", index=False, float_format="%.9f")
     (RECORDS / f"{name}.json").write_text(json.dumps(recipe, indent=2) + "\n", encoding="utf-8")

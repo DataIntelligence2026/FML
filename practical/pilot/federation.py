@@ -17,7 +17,7 @@ from flwr.serverapp.strategy import FedAvg
 from flwr.simulation import run_simulation
 
 from practical.bank_data import load_manifest
-from .validation import BANKS
+from .validation import BANKS, training_rows
 
 
 def fingerprint(arrays: ArrayRecord) -> str:
@@ -27,7 +27,7 @@ def fingerprint(arrays: ArrayRecord) -> str:
 def network_update(bank: str, incoming: ArrayRecord, recipe: dict, step: int):
     import torch
     from theoretical.federated_model import get_parameters, set_parameters
-    from .networks import learn, new_network, training_tensors
+    from .networks import new_network, train_epochs, training_tensors
 
     torch.set_num_threads(1)
     model = new_network(recipe, recipe["seed"])
@@ -36,9 +36,21 @@ def network_update(bank: str, incoming: ArrayRecord, recipe: dict, step: int):
     loaded = fingerprint(ArrayRecord(numpy_ndarrays=get_parameters(model)))
     train_data = training_tensors(bank)
     seed = recipe["seed"] + 10 * step + BANKS.index(bank)
-    for _ in learn(model, train_data, recipe, recipe["local_epochs"], seed):
-        pass
+    train_epochs(model, train_data, recipe, epochs=recipe["local_epochs"], seed=seed)
     return ArrayRecord(numpy_ndarrays=get_parameters(model)), loaded, len(train_data[1])
+
+
+def tree_update(bank: str, incoming: ArrayRecord, recipe: dict, step: int):
+    from .boosting import matrix
+    from .tree_updates import continue_cycle, grow_trees
+
+    train = matrix(*training_rows(bank))
+    loaded = fingerprint(incoming)
+    if recipe["method"] == "cyclic":
+        update = continue_cycle(bank, train, incoming, recipe, step)
+    else:
+        update = grow_trees(bank, train, incoming, recipe, step)
+    return update, loaded, train.num_row()
 
 
 def bank_app() -> ClientApp:
@@ -56,8 +68,7 @@ def bank_app() -> ClientApp:
         recipe = json.loads(config["recipe"])
         step = config["server-round"]
         if recipe.get("method") in ("bagging", "cyclic"):
-            from .tree_updates import bank_update
-            update, loaded, count = bank_update(bank, message.content["arrays"], recipe, step)
+            update, loaded, count = tree_update(bank, message.content["arrays"], recipe, step)
         else:
             update, loaded, count = network_update(bank, message.content["arrays"], recipe, step)
         return Message(RecordDict({
@@ -92,7 +103,9 @@ def start_network(recipe: dict):
     from theoretical.federated_model import get_parameters
     from .networks import new_network
 
-    strategy = FedAvg(min_train_nodes=3, min_available_nodes=3, weighted_by_key="num-examples")
+    strategy = FedAvg(
+        min_train_nodes=len(BANKS), min_available_nodes=len(BANKS), weighted_by_key="num-examples"
+    )
     initial = new_network(recipe, recipe["seed"])
     return strategy, ArrayRecord(numpy_ndarrays=get_parameters(initial))
 
@@ -106,7 +119,7 @@ def bank_order(grid: Grid) -> dict[int, int]:
         if reply.has_error():
             raise RuntimeError(reply.error.reason)
         order[reply.metadata.src_node_id] = reply.content["identity"]["index"] + 1
-    if sorted(order.values()) != [1, 2, 3]:
+    if sorted(order.values()) != list(range(1, len(BANKS) + 1)):
         raise RuntimeError("Could not identify all three Flower clients.")
     return order
 
@@ -164,7 +177,11 @@ def simulate(recipes: list[dict], on_checkpoint=None) -> list:
     old_level = logger.level
     # Ray normally sets OMP_NUM_THREADS from the requested CPUs. A different
     # thread count changes XGBoost's row sampling even with an identical seed.
-    threads = 3 if recipes[0].get("method") in ("bagging", "cyclic") else 1
+    threads = 1
+    if recipes[0].get("method") in ("bagging", "cyclic"):
+        from .boosting import XGB_THREADS
+
+        threads = XGB_THREADS
     previous_threads = os.environ.get("OMP_NUM_THREADS")
     try:
         os.environ["OMP_NUM_THREADS"] = str(threads)
@@ -196,3 +213,17 @@ def federated_network(recipe: dict):
     model = new_network(recipe, recipe["seed"])
     set_parameters(model, arrays.to_numpy_ndarrays())
     return model.eval(), rounds
+
+
+def federated_boosters(recipes: list[dict]):
+    """Share the Ray startup cost. Each strategy starts with an empty model."""
+    from .tree_updates import decode
+
+    runs = []
+    for recipe, (arrays, history) in zip(recipes, simulate(recipes), strict=True):
+        model = decode(arrays)
+        per_step = recipe["trees_per_turn"] if recipe["method"] == "cyclic" else len(BANKS)
+        if model.num_boosted_rounds() != recipe["budget"] * per_step:
+            raise RuntimeError("The aggregated model has an unexpected tree count.")
+        runs.append((model, history))
+    return runs

@@ -6,7 +6,7 @@ from collections import defaultdict
 
 import numpy as np
 
-from .validation import BANKS, SEEDS, read_split, record_selection, validation_curve
+from .validation import BANKS, SEEDS, rank_trials, read_split, record_selection, validation_curve
 
 CENTRAL_NETS = [
     dict(hidden=[64, 32], dropout=0.15, lr=0.003, batch=2048),
@@ -15,9 +15,20 @@ CENTRAL_NETS = [
 ]
 
 
+def network_curve(model, validation) -> np.ndarray:
+    """Give each participating bank the same weight at each threshold."""
+    from .networks import probabilities
+
+    curves = []
+    for features, labels in validation:
+        scores = probabilities(model, features)
+        curves.append(validation_curve(labels, scores))
+    return np.mean(curves, axis=0)
+
+
 def tune_network(owner: str, candidates: list[dict]) -> None:
     import torch
-    from .networks import learn, new_network, probabilities, training_tensors
+    from .networks import new_network, train_epochs, training_tensors
 
     torch.set_num_threads(1)
     data = training_tensors(owner)
@@ -25,24 +36,25 @@ def tune_network(owner: str, candidates: list[dict]) -> None:
     validation = [read_split(bank, "validation") for bank in banks]
     trials = defaultdict(dict)
 
-    def test_budgets(index: int, budgets: tuple[int, ...]) -> None:
+    def run_trial(index: int, seed: int, budgets: tuple[int, ...]) -> None:
+        def record_epoch(epoch, model):
+            if epoch in budgets:
+                trials[index, epoch][seed] = network_curve(model, validation)
+
         recipe = candidates[index]
-        for seed in SEEDS:
-            model = new_network(recipe, seed)
-            for epoch, model in enumerate(learn(model, data, recipe, max(budgets), seed), 1):
-                if epoch in budgets:
-                    curves = [validation_curve(labels, probabilities(model, features))
-                              for features, labels in validation]
-                    trials[index, epoch][seed] = np.mean(curves, axis=0)
-            print(owner, index, seed, "done", flush=True)
+        model = new_network(recipe, seed)
+        train_epochs(model, data, recipe, epochs=max(budgets), seed=seed, on_epoch=record_epoch)
+        print(owner, index, seed, "done", flush=True)
 
     for index in range(len(candidates)):
-        test_budgets(index, (4, 8, 12, 16))
+        for seed in SEEDS:
+            run_trial(index, seed, (4, 8, 12, 16))
 
     # If the winner hits the limit, check whether two longer runs help.
-    best_index, epochs = max(trials, key=lambda key: np.mean(list(trials[key].values()), axis=0).max())
-    if epochs == 16:
-        test_budgets(best_index, (24, 32))
+    best = rank_trials(trials).iloc[0]
+    if best.budget == 16:
+        for seed in SEEDS:
+            run_trial(int(best.candidate), seed, (24, 32))
     record_selection("nn_" + owner.replace(" ", ""), trials, candidates)
 
 
@@ -63,7 +75,7 @@ def tune_federated_network() -> None:
     import torch
     from theoretical.federated_model import set_parameters
     from .federation import simulate
-    from .networks import new_network, probabilities
+    from .networks import new_network
 
     torch.set_num_threads(1)
     validation = [read_split(bank, "validation") for bank in BANKS]
@@ -73,12 +85,13 @@ def tune_federated_network() -> None:
         if step in (3, 5, 8, 10):
             model = new_network(recipe, recipe["seed"])
             set_parameters(model, arrays.to_numpy_ndarrays())
-            curves = [validation_curve(labels, probabilities(model, features))
-                      for features, labels in validation]
-            trials[recipe["candidate"], step][recipe["seed"]] = np.mean(curves, axis=0)
+            trials[recipe["candidate"], step][recipe["seed"]] = network_curve(model, validation)
 
-    jobs = [dict(recipe, seed=seed, candidate=index, budget=10)
-            for index, recipe in enumerate(FEDERATED_NETS) for seed in SEEDS]
+    jobs = [
+        dict(recipe, seed=seed, candidate=index, budget=10)
+        for index, recipe in enumerate(FEDERATED_NETS)
+        for seed in SEEDS
+    ]
     simulate(jobs, evaluate)
     record_selection("nn_federated", trials, FEDERATED_NETS)
 
@@ -91,8 +104,7 @@ TREE_CANDIDATES = [
 
 
 def tune_trees(owner: str) -> None:
-    import xgboost as xgb
-    from .boosting import matrix, parameters
+    from .boosting import add_trees, matrix
     from .validation import training_rows
 
     train = matrix(*training_rows(owner))
@@ -100,21 +112,24 @@ def tune_trees(owner: str) -> None:
     validation = [matrix(*read_split(bank, "validation")) for bank in banks]
     trials = defaultdict(dict)
 
-    def test_sizes(index: int, budgets: tuple[int, ...]) -> None:
+    def run_trial(index: int, seed: int, budgets: tuple[int, ...]) -> None:
         recipe = TREE_CANDIDATES[index]
-        for seed in SEEDS:
-            model = xgb.train(parameters(recipe, seed), train, num_boost_round=max(budgets))
-            for trees in budgets:
-                curves = [validation_curve(data.get_label(), model.predict(data, iteration_range=(0, trees)))
-                          for data in validation]
-                trials[index, trees][seed] = np.mean(curves, axis=0)
-            print(owner, index, seed, "done", flush=True)
+        model = add_trees(train, recipe, seed, count=max(budgets))
+        for trees in budgets:
+            curves = []
+            for data in validation:
+                scores = model.predict(data, iteration_range=(0, trees))
+                curves.append(validation_curve(data.get_label(), scores))
+            trials[index, trees][seed] = np.mean(curves, axis=0)
+        print(owner, index, seed, "done", flush=True)
 
     for index in range(len(TREE_CANDIDATES)):
-        test_sizes(index, (60, 120, 210, 300, 450))
-    best_index, size = max(trials, key=lambda key: np.mean(list(trials[key].values()), axis=0).max())
-    if size == 450:
-        test_sizes(best_index, (600, 750))
+        for seed in SEEDS:
+            run_trial(index, seed, (60, 120, 210, 300, 450))
+    best = rank_trials(trials).iloc[0]
+    if best.budget == 450:
+        for seed in SEEDS:
+            run_trial(int(best.candidate), seed, (600, 750))
     record_selection("xgb_" + owner.replace(" ", ""), trials, TREE_CANDIDATES)
 
 

@@ -48,8 +48,9 @@ The equivalent PowerShell commands from the repository root are below.
 
 Flower 1.46 uses the project's Python simulation launcher with Ray. The launcher can show a deprecation warning
 and a warning about Windows. Each run starts a local simulation on the CPU. The output folder appears after training.
-The XGBoost simulation uses three CPU threads per client to match the validation search.
-Changing the thread count can change the sampled rows even when the seed stays the same.
+The [XGBoost training function](pilot/boosting.py) uses three CPU threads for every fit.
+This keeps row sampling consistent across the validation search, the notebooks and the Flower clients.
+After each fit, the function restores the previous OpenMP thread limit.
 
 ## How we selected the models
 
@@ -82,7 +83,7 @@ with Ray. [Each client](pilot/tree_updates.py) continues the shared model. Noteb
 
 ## Read the results
 
-Each run creates a dated folder in `practical/artifacts/pilot/nn/` or `practical/artifacts/pilot/xgb/`.
+After validation and scoring, the notebook saves a dated folder in `practical/artifacts/pilot/nn/` or `practical/artifacts/pilot/xgb/`.
 The project excludes these generated files from Git.
 
 - `comparison.csv` contains one row per bank and applicable model. F1 uses the positive income class.
