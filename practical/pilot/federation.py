@@ -162,18 +162,27 @@ def simulate(recipes: list[dict], on_checkpoint=None) -> list:
 
     logger = logging.getLogger("flwr")
     old_level = logger.level
+    # Ray normally sets OMP_NUM_THREADS from the requested CPUs. A different
+    # thread count changes XGBoost's row sampling even with an identical seed.
+    threads = 3 if recipes[0].get("method") in ("bagging", "cyclic") else 1
+    previous_threads = os.environ.get("OMP_NUM_THREADS")
     try:
+        os.environ["OMP_NUM_THREADS"] = str(threads)
         logger.setLevel(logging.WARNING)
         run_simulation(
             server_app=server, client_app=bank_app(), num_supernodes=len(BANKS),
             backend_config={
                 "init_args": {"address": "local", "_node_ip_address": "127.0.0.1",
-                              "num_cpus": len(BANKS), "log_to_driver": False},
-                "client_resources": {"num_cpus": 1, "num_gpus": 0.0},
+                              "num_cpus": len(BANKS) * threads, "log_to_driver": False},
+                "client_resources": {"num_cpus": threads, "num_gpus": 0.0},
             },
         )
     finally:
         logger.setLevel(old_level)
+        if previous_threads is None:
+            os.environ.pop("OMP_NUM_THREADS", None)
+        else:
+            os.environ["OMP_NUM_THREADS"] = previous_threads
     if len(results) != len(recipes):
         raise RuntimeError("The simulation did not finish all runs.")
     return results

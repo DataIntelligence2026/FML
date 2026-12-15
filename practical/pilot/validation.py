@@ -90,4 +90,4 @@ def selection_table(names: list[str]) -> pd.DataFrame:
     for name in names:
         table = pd.read_csv(RECORDS / f"{name}.csv")
         rows[name] = table.iloc[0][["budget", "threshold", "validation_f1", "seed_sd"]]
-    return pd.DataFrame.from_dict(rows, orient="index").round(5)
+    return pd.DataFrame.from_dict(rows, orient="index").astype({"budget": int}).round(5)

@@ -56,6 +56,8 @@ def evaluate(family: str, models: dict, histories: dict):
     started = datetime.now().astimezone()
     folder = ARTIFACT_DIR / "pilot" / family / started.strftime("%Y%m%d_%H%M%S_%f")
     folder.mkdir(parents=True)
+    for name, history in histories.items():
+        history.to_csv(folder / f"{name}_rounds.csv", index=False)
     metadata = {
         "date": started.isoformat(), "feature_names": FEATURE_NAMES, "models": {},
         "bootstrap": {"seed": 42, "draws": 1000, "unit": "test profile within bank"},
@@ -104,8 +106,6 @@ def evaluate(family: str, models: dict, histories: dict):
     local_f1 = results.loc[results.method == "local"].set_index("bank").f1
     results["change_pp"] = 100 * (results.f1 - results.bank.map(local_f1))
     results.to_csv(folder / "comparison.csv", index=False)
-    for name, history in histories.items():
-        history.to_csv(folder / f"{name}_rounds.csv", index=False)
     (folder / "settings.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     print(f"Verified {len(models)} saved models. Results in {folder}")
     return results, folder

@@ -14,7 +14,7 @@
 # %% [markdown]
 # # 08 | Jonas experiment - Neural networks
 #
-# **Does a shared model find more customers with income above USD 50,000 at each bank?**
+# **Does a shared network improve F1 for income above USD 50,000 at each bank?**
 #
 # Run [notebook 02](02_data_processing.ipynb) once. Select **Python (FML venv)** and click **Run All**.
 # The cells train the selected models from scratch. The [validation search](../pilot/tune.py) runs separately.
@@ -53,8 +53,8 @@ import torch
 
 torch.set_num_threads(1)
 central_recipe = selected("nn_central")
-display(selection_table(["nn_central"]))
-print(central_recipe)
+display(selection_table(["nn_central"]).rename(columns={"budget": "epochs"}))
+print("Learning rate", central_recipe["lr"], "| Batch size", central_recipe["batch"])
 
 # %% [markdown]
 # Each layer learns combinations of the 268 inputs. Dropout switches off some units during training.
@@ -84,7 +84,7 @@ for bank in BANKS:
     print(bank, recipe["hidden"], "hidden units |", recipe["budget"], "epochs", flush=True)
     local[bank] = fit_network(bank, recipe)
 
-display(selection_table(names))
+display(selection_table(names).rename(columns={"budget": "epochs"}))
 
 # %% [markdown]
 # ## 3. Train one shared network with Flower
@@ -92,6 +92,9 @@ display(selection_table(names))
 # **FedAvg** sends the same starting weights to all three banks. Each bank trains for two epochs.
 # Flower multiplies each update by the bank's share of training rows, then adds the results.
 # The shared model returns to all three banks in the next round.
+#
+# Bank B supplies about half of the training rows, so it contributes about half of each update.
+# Each bank still has one vote in the validation score. This prevents size alone from deciding model selection.
 #
 # The validation search compared two training plans at 3, 5, 8 and 10 rounds.
 # The selected network has 64 and 32 hidden units. Eight rounds give each row 16 passes.
@@ -104,7 +107,7 @@ display(selection_table(names))
 from practical.pilot.federation import federated_network
 
 shared_recipe = selected("nn_federated")
-display(selection_table(["nn_federated"]))
+display(selection_table(["nn_federated"]).rename(columns={"budget": "rounds"}))
 shared, rounds = federated_network(shared_recipe)
 
 # %% [markdown]
@@ -126,7 +129,7 @@ display(second_round.assign(loaded=second_round.loaded.str[:12])[["training_rows
 # The change is in percentage points. Check the false alarms (FP) and missed cases (FN) as well.
 #
 # The code reloads every checkpoint and checks its predictions and validation score before the test.
-# The last table also shows F1 at a common threshold of 0.50. This helps identify the effect of threshold selection.
+# The error table also shows F1 at a common threshold of 0.50. This helps identify the effect of threshold selection.
 
 # %%
 from practical.pilot.report import evaluate
@@ -138,6 +141,23 @@ display(results.pivot(index="bank", columns="method", values="f1").round(4))
 # %%
 changes = results[results.method.isin(["federated"])]
 display(changes.pivot(index="bank", columns="method", values="change_pp").round(2))
+
+# %% [markdown]
+# The dot shows the F1 difference for each bank. The line shows a 95% interval from 1,000 paired
+# bootstrap samples. We sample whole customer profiles because some profiles occur more than once.
+# A line that crosses zero means the direction of the difference is uncertain on these test cases.
+# The interval keeps the trained models fixed. It does not cover training variation.
+
+# %%
+from practical.pilot.uncertainty import plot_changes
+
+plot_changes(results, folder)
+display(changes.set_index(["bank", "method"])[["change_pp", "lower_pp", "upper_pp"]].round(3))
+
+# %% [markdown]
+# A higher F1 can come with more false alarms. Compare FP and FN before recommending a model.
+
+# %%
 display(results.set_index(["bank", "method"])[
     ["test_rows", "threshold", "precision", "recall", "tp", "fp", "fn", "f1_at_0.5"]
 ].round(4))
@@ -146,3 +166,19 @@ display(results.set_index(["bank", "method"])[
 # The comparison uses one final seed. The validation scores cover three seeds on the same splits.
 # Model sizes and training budgets differ. The comparison measures the selected systems as a whole.
 # It cannot isolate the effect of collaboration. A local simulation cannot prove privacy in production.
+
+# %% [markdown]
+# ## 5. What changed in the 2026-12-15 run?
+#
+# The [test scores](../pilot/test_scores_2026-12-15.csv) use seed 42.
+# Each row compares FedAvg with that bank's selected local network.
+#
+# | Bank | Local F1 | FedAvg F1 | Change in points | Change in false alarms | Change in missed cases |
+# | --- | ---: | ---: | ---: | ---: | ---: |
+# | A | 77.01% | 77.03% | +0.02 | +685 | -434 |
+# | B | 63.64% | 63.93% | +0.29 | -912 | +365 |
+# | C | 63.32% | 64.11% | +0.79 | -111 | -2 |
+#
+# **Bank C had the clearest gain.** The shared model made 111 fewer false alarms and missed two fewer cases.
+# Bank A's interval included zero. Bank B reduced false alarms at the cost of more missed cases.
+# Different costs for these two errors can change the bank's decision.

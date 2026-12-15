@@ -170,6 +170,7 @@ display(results.pivot(index="bank", columns="method", values="f1").round(4))
 # %%
 changes = results[results.method.isin(["bagging", "cyclic"])]
 display(changes.pivot(index="bank", columns="method", values="change_pp").round(2))
+
 # %% [markdown]
 # The dot shows the F1 difference for each bank. The line shows a 95% interval from 1,000 paired
 # bootstrap samples. We sample whole customer profiles because some profiles occur more than once.
@@ -194,3 +195,23 @@ display(results.set_index(["bank", "method"])[
 # The comparison uses one final seed. The validation scores cover three seeds on the same splits.
 # Model sizes and training budgets differ. The comparison measures the selected systems as a whole.
 # It cannot isolate the effect of collaboration. A local simulation cannot prove privacy in production.
+
+# %% [markdown]
+# ## 5. What changed in the 2026-12-15 run?
+#
+# The [test scores](../pilot/test_scores_2026-12-15.csv) use seed 42. Each change is in F1 percentage points
+# relative to the bank's own XGBoost model. The central model is a lab reference.
+#
+# | Bank | Local F1 | Central F1 | Bagging F1 | Bagging change | Cyclic F1 | Cyclic change |
+# | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+# | A | 78.53% | 78.68% | 78.36% | -0.17 | 78.38% | -0.14 |
+# | B | 66.55% | 66.66% | 66.13% | -0.42 | 66.25% | -0.31 |
+# | C | 66.36% | 67.15% | 66.74% | +0.37 | 66.65% | +0.29 |
+#
+# **Bank C was the only bank with a higher F1 for both shared tree models.** Its intervals included zero.
+# Bagging reduced false alarms by 363 but missed 156 more cases. Cyclic training reduced false alarms
+# by 326 but missed 143 more cases. Check the cost of each error before choosing either model.
+#
+# Bank A's intervals also included zero. Both intervals for Bank B were below zero.
+# At Bank B the three models used the same 0.36 threshold. The cyclic model missed 62 more cases
+# and prevented only one false alarm. The local model is the stronger choice there.

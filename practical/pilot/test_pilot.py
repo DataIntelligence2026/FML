@@ -1,21 +1,57 @@
 """Fast checks with small synthetic data. No bank files or Ray processes required."""
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
+import pandas as pd
 from flwr.app import ArrayRecord
 from flwr.serverapp.strategy.strategy_utils import aggregate_bagging
 from sklearn.metrics import f1_score
 
 from .boosting import matrix
-from .federation import check_replies
+from .federation import check_replies, simulate
 from .tree_updates import continue_cycle, decode, grow_trees
 from .uncertainty import paired_intervals
-from .validation import BANKS, THRESHOLDS, training_rows, validation_curve
+from .validation import BANKS, RECORDS, SEEDS, THRESHOLDS, selected, training_rows, validation_curve
 
 
 class PilotTests(unittest.TestCase):
+    def test_ray_matches_the_tree_search_and_restores_threads_on_failure(self):
+        def check_launch(**options):
+            resources = options["backend_config"]["client_resources"]
+            self.assertEqual(resources["num_cpus"], 3)
+            self.assertEqual(os.environ["OMP_NUM_THREADS"], "3")
+            raise RuntimeError("stop after launch check")
+
+        with patch.dict(os.environ, {"OMP_NUM_THREADS": "1"}):
+            with patch("practical.pilot.federation.run_simulation", side_effect=check_launch):
+                with self.assertRaisesRegex(RuntimeError, "stop after launch check"):
+                    simulate([{"method": "bagging"}, {"method": "cyclic"}])
+            self.assertEqual(os.environ["OMP_NUM_THREADS"], "1")
+
+    def test_selected_models_match_three_seed_records(self):
+        from .tune import CENTRAL_NETS, FEDERATED_NETS, LOCAL_NETS, TREE_CANDIDATES
+        from .tune_updates import BAGGING, CYCLIC
+
+        candidates = {"nn_central": CENTRAL_NETS, "nn_federated": FEDERATED_NETS,
+                      "xgb_central": TREE_CANDIDATES, "xgb_bagging": BAGGING, "xgb_cyclic": CYCLIC}
+        for bank in BANKS:
+            candidates["nn_" + bank.replace(" ", "")] = LOCAL_NETS
+            candidates["xgb_" + bank.replace(" ", "")] = TREE_CANDIDATES
+        for name, options in candidates.items():
+            with self.subTest(model=name):
+                trials = pd.read_csv(RECORDS / f"{name}.csv")
+                seeds = trials[[f"seed_{seed}" for seed in SEEDS]]
+                np.testing.assert_allclose(seeds.mean(axis=1), trials.validation_f1, atol=1e-8)
+                np.testing.assert_allclose(seeds.std(axis=1), trials.seed_sd, atol=1e-8)
+                self.assertTrue(trials.validation_f1.is_monotonic_decreasing)
+                best = trials.iloc[0]
+                expected = dict(options[int(best.candidate)], seed=42, budget=int(best.budget),
+                                threshold=float(best.threshold))
+                self.assertEqual(selected(name), expected)
+
     def test_paired_draws_keep_identical_profiles_together(self):
         labels = np.array([1, 0, 1, 0])
         profiles = np.array([1, 1, 2, 2])
