@@ -59,3 +59,22 @@ print(central_recipe)
 # %%
 central = fit_booster("central", central_recipe)
 print("Central trees:", central.num_boosted_rounds())
+
+# %% [markdown]
+# ## 2. Train one independent model per bank
+#
+# The three banks start from the same search space. Each uses only its own training and validation rows.
+# The best trees for Bank A were shallower than those for B and C. Each threshold came from that bank's
+# validation predictions. Thresholds affect the balance between false alarms and missed cases.
+
+# %%
+local = {}
+names = []
+for bank in BANKS:
+    name = "xgb_" + bank.replace(" ", "")
+    names.append(name)
+    recipe = selected(name)
+    local[bank] = fit_booster(bank, recipe)
+    print(bank, "| depth", recipe["depth"], "| trees", local[bank].num_boosted_rounds())
+
+display(selection_table(names))

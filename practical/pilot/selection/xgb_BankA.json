@@ -1,0 +1,9 @@
+{
+  "depth": 4,
+  "eta": 0.12,
+  "min_child_weight": 5,
+  "l2": 2,
+  "budget": 300,
+  "threshold": 0.4,
+  "seed": 42
+}

@@ -128,6 +128,9 @@ def main(stage: str) -> None:
         tune_federated_network()
     elif stage == "xgb_central":
         tune_trees("central")
+    elif stage == "xgb_local":
+        for bank in BANKS:
+            tune_trees(bank)
     else:
         raise ValueError(f"Unknown search stage: {stage}")
 
